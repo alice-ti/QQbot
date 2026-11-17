@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import * as nacl from 'tweetnacl';
+import nacl from 'tweetnacl';
 
 export interface WebhookValidationResponse {
   plain_token: string;
@@ -9,23 +9,26 @@ export interface WebhookValidationResponse {
 
 @Injectable()
 export class WebhookService {
-  private readonly botSecret: string;
+  private readonly keyPair: nacl.SignKeyPair;
 
   constructor(private readonly configService: ConfigService) {
     const botSecret = this.configService.get<string>('QQ_SECRET');
     if (!botSecret) {
       throw new Error('QQ_SECRET is not configured');
     }
-    this.botSecret = botSecret;
+    let seed = Buffer.from(botSecret, 'utf8');
+    while (seed.length < 32) {
+      seed = Buffer.concat([seed, seed]);
+    }
+    this.keyPair = nacl.sign.keyPair.fromSeed(seed.subarray(0, 32));
   }
 
   createValidationResponse(
     eventTs: string,
     plainToken: string,
   ): WebhookValidationResponse {
-    const keyPair = nacl.sign.keyPair.fromSeed(this.getSeed());
-    const message = new TextEncoder().encode(eventTs + plainToken);
-    const signature = nacl.sign.detached(message, keyPair.secretKey);
+    const message = Buffer.from(eventTs + plainToken, 'utf8');
+    const signature = nacl.sign.detached(message, this.keyPair.secretKey);
 
     return {
       plain_token: plainToken,
@@ -36,32 +39,25 @@ export class WebhookService {
   verifySignature(
     signature: string,
     timestamp: string,
-    rawBody: string,
+    rawBody: Buffer,
   ): boolean {
     try {
-      const decodedSignature = Buffer.from(signature, 'hex');
-      if (decodedSignature.length !== 64) {
+      if (!/^[a-f0-9]{128}$/i.test(signature) || !timestamp) {
         return false;
       }
-
-      const keyPair = nacl.sign.keyPair.fromSeed(this.getSeed());
-      const message = new TextEncoder().encode(timestamp + rawBody);
+      const decodedSignature = Buffer.from(signature, 'hex');
+      if ((decodedSignature[63] & 224) !== 0) {
+        return false;
+      }
+      const message = Buffer.concat([Buffer.from(timestamp, 'utf8'), rawBody]);
 
       return nacl.sign.detached.verify(
         message,
         decodedSignature,
-        keyPair.publicKey,
+        this.keyPair.publicKey,
       );
     } catch {
       return false;
     }
-  }
-
-  private getSeed(): Uint8Array {
-    let seed = this.botSecret;
-    while (seed.length < 32) {
-      seed = seed.repeat(2);
-    }
-    return new TextEncoder().encode(seed.slice(0, 32));
   }
 }

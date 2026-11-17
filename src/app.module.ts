@@ -1,4 +1,4 @@
-import { Module, NestModule, MiddlewareConsumer } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { ServeStaticModule } from '@nestjs/serve-static';
 import { join } from 'node:path';
@@ -12,7 +12,6 @@ import { MusicModule } from './modules/music/music.module.js';
 import { OllamaModule } from './modules/ollama/ollama.module.js';
 import { JmcomicModule } from './modules/jmcomic/jmcomic.module.js';
 import { WebhookModule } from './modules/webhook/webhook.module.js';
-import { WebhookMiddleware } from './modules/webhook/webhook.middleware.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -35,8 +34,4 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
   controllers: [AppController],
   providers: [AppService],
 })
-export class AppModule implements NestModule {
-  configure(consumer: MiddlewareConsumer) {
-    consumer.apply(WebhookMiddleware).forRoutes('bot/webhook');
-  }
-}
+export class AppModule {}

@@ -15,10 +15,10 @@
 ## 目录职责
 
 - `src/app.module.ts`：根模块、全局配置、静态资源和全局中间件。
-- `src/modules/bot/`：QQ 消息接收、命令分发和机器人编排。
+- `src/modules/bot/`：QQ 事件去重、后台任务、命令分发和机器人编排。
 - `src/modules/`：按能力拆分的业务模块，例如 TTS 和音乐。
 - `src/modules/ollama/`、`src/modules/jmcomic/`：独立的外部能力模块。
-- `src/modules/webhook/`、`src/middleware/`：Webhook 接口和请求签名校验。
+- `src/modules/webhook/`：QQ Webhook 接口、地址验证、请求签名校验和 ACK。
 - `test/`：端到端测试；单元测试与被测源文件放在同一目录。
 - `docs/`：架构、接口和运维等详细文档；业务代码说明统一放在 `docs/features/<feature>/`。
 

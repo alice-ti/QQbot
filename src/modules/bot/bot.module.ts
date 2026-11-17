@@ -11,6 +11,7 @@ import { TtsModule } from '../tts/tts.module.js';
 import { MusicModule } from '../music/music.module.js';
 import { JmcomicModule } from '../jmcomic/jmcomic.module.js';
 import { AgentModule } from '../agent/agent.module.js';
+import { BotEventService } from './services/bot-event.service.js';
 
 @Module({
   imports: [
@@ -24,11 +25,12 @@ import { AgentModule } from '../agent/agent.module.js';
   controllers: [BotController],
   providers: [
     BotService,
+    BotEventService,
     TTSCommandHandler,
     SongCommandHandler,
     JmCommandHandler,
     AudioConverterService,
   ],
-  exports: [BotService],
+  exports: [BotService, BotEventService],
 })
 export class BotModule {}
