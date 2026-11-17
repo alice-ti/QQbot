@@ -4,13 +4,12 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { AppModule } from '../src/app.module.js';
 import { AgentService } from '../src/modules/agent/agent.service.js';
-import { JmCommandHandler } from '../src/modules/bot/handlers/jm-command.handler.js';
+import type { AgentRequest } from '../src/modules/agent/agent.service.js';
 import { SongCommandHandler } from '../src/modules/bot/handlers/song-command.handler.js';
 import { TTSCommandHandler } from '../src/modules/bot/handlers/tts-command.handler.js';
 import type { CommandHandler } from '../src/modules/bot/interfaces/command-handler.interface.js';
 import { BotEventService } from '../src/modules/bot/services/bot-event.service.js';
 import { BotService } from '../src/modules/bot/services/bot.service.js';
-import { JmcomicImageService } from '../src/modules/jmcomic/jmcomic-image.service.js';
 import { TtsService } from '../src/modules/tts/tts.service.js';
 import {
   QQ_TEST_SECRET,
@@ -25,23 +24,52 @@ describe('QQ webhook (e2e)', () => {
   let commands: string[];
   let agentMessages: string[];
   let replies: string[];
+  let privateReplies: { userOpenid: string; content: string; msg_id: string }[];
+  let agentRequests: AgentRequest[];
   let commandWork: Promise<void> | undefined;
   let agentWork: Promise<void> | undefined;
   let commandStarted: (() => void) | undefined;
+  let agentStarted: ((request: AgentRequest) => void) | undefined;
+  let requestSpeech: boolean;
+  let voiceSequences: number[];
+  let textSequences: number[];
 
   const payload = (content = 'hello') => ({
     op: 0,
     t: 'GROUP_AT_MESSAGE_CREATE',
-    d: { id: 'message-1', group_openid: 'group-1', content },
+    d: {
+      id: 'message-1',
+      group_openid: 'group-1',
+      content,
+      author: { member_openid: 'user-1' },
+    },
+  });
+
+  const groupMessage = (id: string, content: string) => ({
+    ...payload(content),
+    t: 'GROUP_MESSAGE_CREATE',
+    d: { ...payload(content).d, id },
+  });
+
+  const privateMessage = (id: string, content: string) => ({
+    op: 0,
+    t: 'C2C_MESSAGE_CREATE',
+    d: { id, content, author: { user_openid: 'user-1' } },
   });
 
   beforeEach(async () => {
     commands = [];
     agentMessages = [];
     replies = [];
+    privateReplies = [];
+    agentRequests = [];
     commandWork = undefined;
     agentWork = undefined;
     commandStarted = undefined;
+    agentStarted = undefined;
+    requestSpeech = false;
+    voiceSequences = [];
+    textSequences = [];
     const handler: CommandHandler = {
       handle: async ({ content }) => {
         commands.push(content);
@@ -57,27 +85,42 @@ describe('QQ webhook (e2e)', () => {
       })
       .overrideProvider(BotService)
       .useValue({
-        sendMessage: async (_group: string, message: { content: string }) => {
+        sendMessage: async (
+          _group: string,
+          message: { content: string; msg_seq?: number },
+        ) => {
           replies.push(message.content);
+          textSequences.push(message.msg_seq);
+        },
+        sendTTSMessage: async (
+          _group: string,
+          message: { msg_seq: number },
+        ) => {
+          voiceSequences.push(message.msg_seq);
+        },
+        sendPrivateMessage: async (
+          userOpenid: string,
+          message: { content: string; msg_id: string },
+        ) => {
+          privateReplies.push({ userOpenid, ...message });
         },
       })
       .overrideProvider(AgentService)
       .useValue({
-        reply: async ({ content }: { content: string }) => {
-          agentMessages.push(content);
+        reply: async (agentRequest: AgentRequest) => {
+          agentRequests.push(agentRequest);
+          agentMessages.push(agentRequest.content);
+          agentStarted?.(agentRequest);
           await agentWork;
+          if (requestSpeech) await agentRequest.sendTts?.('hello');
           return 'Agent reply';
         },
       })
-      .overrideProvider(JmCommandHandler)
-      .useValue(handler)
       .overrideProvider(TTSCommandHandler)
       .useValue(handler)
       .overrideProvider(SongCommandHandler)
       .useValue(handler)
       .overrideProvider(TtsService)
-      .useValue({})
-      .overrideProvider(JmcomicImageService)
       .useValue({})
       .compile();
 
@@ -161,7 +204,7 @@ describe('QQ webhook (e2e)', () => {
       .type('json')
       .set('X-Signature-Ed25519', signWebhookBody(body))
       .set('X-Signature-Timestamp', QQ_TEST_TIMESTAMP)
-      .send(body.replace('hello', '/JM 123456'))
+      .send(body.replace('hello', '/TTS tampered'))
       .expect(401);
     expect(commands).toEqual([]);
     expect(agentMessages).toEqual([]);
@@ -192,7 +235,7 @@ describe('QQ webhook (e2e)', () => {
     expect(commands).toEqual([]);
   });
 
-  it.each(['/JM 123456', '/TTS hello', '/SONG hello'])(
+  it.each(['/TTS hello', '/SONG hello'])(
     'ACKs before a slow fixed command completes: %s',
     async (content) => {
       let release: () => void;
@@ -234,6 +277,21 @@ describe('QQ webhook (e2e)', () => {
     expect(replies).toEqual(['Agent reply']);
   });
 
+  it('uses distinct reply sequences for Agent voice and final text', async () => {
+    requestSpeech = true;
+    await signedPost(JSON.stringify(payload())).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    expect(voiceSequences).toEqual([1]);
+    expect(textSequences).toEqual([2]);
+  });
+
+  it.each(['/api/ollama/models', '/api/comic/download/123456'])(
+    'does not expose removed feature routes: %s',
+    async (path) => {
+      await request(app.getHttpServer()).get(path).expect(404);
+    },
+  );
+
   it('ACKs repeated events during and after processing without executing them again', async () => {
     let release: () => void;
     commandWork = new Promise<void>((resolve) => {
@@ -263,6 +321,175 @@ describe('QQ webhook (e2e)', () => {
       .expect({ op: 12 });
     expect(commands).toEqual([]);
     expect(agentMessages).toEqual([]);
+  });
+
+  it('accepts private chat and replies to its user with the original message ID', async () => {
+    await signedPost(JSON.stringify(privateMessage('private-1', 'hello')))
+      .expect(200)
+      .expect({ op: 12 });
+    await app.get(BotEventService).onModuleDestroy();
+
+    expect(agentRequests).toEqual([
+      {
+        scope: 'user',
+        content: 'hello',
+        userOpenid: 'user-1',
+        messageId: 'private-1',
+      },
+    ]);
+    expect(privateReplies).toEqual([
+      {
+        userOpenid: 'user-1',
+        content: 'Agent reply',
+        msg_id: 'private-1',
+        msg_type: 0,
+      },
+    ]);
+    expect(replies).toEqual([]);
+  });
+
+  it.each([
+    {},
+    { id: '1', content: 'hello' },
+    { id: '1', content: 'hello', author: {} },
+    { id: '1', content: 'hello', author: { user_openid: '' } },
+    { id: '1', content: 123, author: { user_openid: 'user-1' } },
+  ])('rejects malformed private messages before ACK: %j', async (data) => {
+    await signedPost(
+      JSON.stringify({ op: 0, t: 'C2C_MESSAGE_CREATE', d: data }),
+    ).expect(400);
+    expect(agentMessages).toEqual([]);
+  });
+
+  it('only accepts ordinary messages after that member mentions the bot', async () => {
+    await signedPost(
+      JSON.stringify(groupMessage('before', 'before wake-up')),
+    ).expect(200);
+    await signedPost(JSON.stringify(payload('hello'))).expect(200);
+    await signedPost(
+      JSON.stringify(groupMessage('follow-up', 'tell me more')),
+    ).expect(200);
+    const otherMember = groupMessage('other-member', 'unrelated');
+    otherMember.d.author.member_openid = 'user-2';
+    await signedPost(JSON.stringify(otherMember)).expect(200);
+    const otherGroup = groupMessage('other-group', 'unrelated');
+    otherGroup.d.group_openid = 'group-2';
+    await signedPost(JSON.stringify(otherGroup)).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+
+    expect(agentMessages).toEqual(['hello', 'tell me more']);
+    expect(replies).toHaveLength(2);
+    expect(agentRequests.every((item) => item.scope === 'group-member')).toBe(
+      true,
+    );
+  });
+
+  it('recognizes a self mention in full-message mode and removes only that mention', async () => {
+    const wakeUp = {
+      ...groupMessage('full-mention', '<@bot-openid> hello <@friend-openid>'),
+      d: {
+        ...groupMessage('full-mention', '<@bot-openid> hello <@friend-openid>')
+          .d,
+        mentions: [
+          { member_openid: 'bot-openid', is_you: true },
+          { member_openid: 'friend-openid', is_you: false },
+        ],
+      },
+    };
+    await signedPost(JSON.stringify(wakeUp)).expect(200);
+    await signedPost(
+      JSON.stringify(groupMessage('follow-up', 'continue')),
+    ).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    expect(agentMessages).toEqual(['hello <@friend-openid>', 'continue']);
+  });
+
+  it('ignores bot messages, empty messages, and follow-ups mentioning other people', async () => {
+    await signedPost(JSON.stringify(payload())).expect(200);
+    const ignored = [
+      groupMessage('empty', '   '),
+      groupMessage('other-mention', '<@friend-openid> hello'),
+      {
+        ...groupMessage('metadata-mention', 'hello'),
+        d: {
+          ...groupMessage('metadata-mention', 'hello').d,
+          mentions: [{ member_openid: 'friend-openid', is_you: false }],
+        },
+      },
+      {
+        ...groupMessage('bot', 'hello'),
+        d: {
+          ...groupMessage('bot', 'hello').d,
+          author: { member_openid: 'user-1', bot: true },
+        },
+      },
+      privateMessage('empty-private', ' '),
+    ];
+    for (const body of ignored)
+      await signedPost(JSON.stringify(body)).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    expect(agentMessages).toEqual(['hello']);
+  });
+
+  it('deduplicates the same group message across @ and full-message events', async () => {
+    await signedPost(JSON.stringify(payload())).expect(200);
+    await signedPost(JSON.stringify(groupMessage('message-1', 'hello'))).expect(
+      200,
+    );
+    await app.get(BotEventService).onModuleDestroy();
+    await signedPost(JSON.stringify(groupMessage('message-1', 'hello'))).expect(
+      200,
+    );
+    await app.get(BotEventService).onModuleDestroy();
+    expect(agentMessages).toEqual(['hello']);
+  });
+
+  it('deduplicates private deliveries without colliding with a group message ID', async () => {
+    await signedPost(JSON.stringify(payload('group'))).expect(200);
+    const body = JSON.stringify(privateMessage('message-1', 'private'));
+    await signedPost(body).expect(200);
+    await signedPost(body).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    await signedPost(body).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    expect(agentMessages).toEqual(['group', 'private']);
+    expect(replies).toHaveLength(1);
+    expect(privateReplies).toHaveLength(1);
+  });
+
+  it('serializes follow-ups without blocking ACKs or unrelated conversations', async () => {
+    let release: () => void;
+    agentWork = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const firstStarted = new Promise<void>((resolve) => {
+      agentStarted = () => resolve();
+    });
+    try {
+      await signedPost(JSON.stringify(payload('first'))).expect(200);
+      await firstStarted;
+      await signedPost(JSON.stringify(groupMessage('second', 'second')))
+        .timeout({ response: 2000, deadline: 4000 })
+        .expect(200)
+        .expect({ op: 12 });
+      expect(agentMessages).toEqual(['first']);
+
+      agentWork = undefined;
+      const privateStarted = new Promise<void>((resolve) => {
+        agentStarted = () => resolve();
+      });
+      await signedPost(
+        JSON.stringify(privateMessage('private-1', 'private')),
+      ).expect(200);
+      await privateStarted;
+      expect(agentMessages).toEqual(['first', 'private']);
+    } finally {
+      release();
+    }
+    await app.get(BotEventService).onModuleDestroy();
+    expect(agentMessages).toEqual(['first', 'private', 'second']);
+    expect(privateReplies).toHaveLength(1);
+    expect(replies).toHaveLength(2);
   });
 
   it('releases failed tasks so a later delivery can be processed again', async () => {

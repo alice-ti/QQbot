@@ -16,7 +16,7 @@ export interface AgentToolDefinition {
 
 export interface AgentToolContext {
   sessionKey: string;
-  groupOpenid: string;
+  groupOpenid?: string;
   messageId: string;
   userOpenid?: string;
   sendTts?: (text: string) => Promise<void>;

@@ -1,9 +1,9 @@
 # Agent 对话
 
 - 源码：`src/modules/agent/`
-- 入口：未匹配 `/TTS`、`/SONG`、`/JM` 的群消息会进入 `AgentService`。
+- 入口：被唤醒规则接受且未匹配 `/TTS`、`/SONG` 的群消息，以及 C2C 私聊消息，进入 `AgentService`。
 - 模型：通过 DeepSeek 的 OpenAI 兼容 `chat/completions` 接口调用。
-- 会话：默认按 `qqbot:<appId>:group:<groupOpenid>` 保存在内存中，空闲 30 分钟后清理，最多保留 20 条消息和 1000 个会话。
+- 会话：群聊按 `qqbot:<appId>:group:<groupOpenid>:user:<userOpenid>` 隔离到群成员，私聊使用 `qqbot:<appId>:user:<userOpenid>`；缺少成员标识的旧格式群 @ 消息兼容群级会话。历史保存在内存中，空闲 30 分钟后清理，每个会话最多保留 20 条消息，最多 1000 个会话。
 
 ## 配置
 
@@ -25,11 +25,16 @@ Agent 工具采用注册表模式。每个工具提供名称、说明、JSON Sch
 当前工具：
 
 - `music_search`：复用 `MusicService` 搜索 QQ 音乐或网易云音乐。
-- `text_to_speech`：复用现有 TTS 和 QQ 文件发送链路，把文本转为语音发送到当前群。
-- `download_comic`：复用 `JmcomicDownloadService` 下载指定数字 ID 的漫画。
+- `text_to_speech`：调用 MiniMax 生成 MP3，交给 QQ 转存后发送到当前群，最多接受 500 个字符。
 
 工具执行失败会作为工具结果交给模型处理。暂不开放任意 shell、文件系统、URL 抓取或代码执行能力；如果后续增加这类工具，必须补充白名单、超时、大小限制和权限确认。
+
+私聊没有群语音发送上下文，调用 `text_to_speech` 时会明确返回不支持，不会向群里发送消息。
+
+同一轮工具语音和最终文字回复使用不同的 `msg_seq`，避免 QQ 将后续回复判为重复。语音配置和失败行为见 [TTS 文档](../tts/README.md)。
 
 ## 消息处理
 
 QQ Webhook 在验签并接受事件后返回 HTTP `200` 和 `{ "op": 12 }`。`BotEventService` 在后台分发固定命令或调用 Agent，模型请求和工具执行完成后通过 QQ 消息接口回复。固定命令仍然优先执行；任务及会话保存在内存中，进程重启后不恢复。
+
+同一群成员或私聊会话按接收顺序执行，后续消息读取上一轮完成后的上下文。群聊免 @ 续聊的配置和平台权限见 [群聊续聊与私聊](../bot/conversations.md)。

@@ -8,14 +8,16 @@ import type {
   AgentToolContext,
 } from './interfaces/index.js';
 
-export interface AgentRequest {
+export type AgentSession =
+  | { scope?: 'group'; groupOpenid: string; userOpenid?: string }
+  | { scope: 'group-member'; groupOpenid: string; userOpenid: string }
+  | { scope: 'user'; userOpenid: string; groupOpenid?: never };
+
+export type AgentRequest = AgentSession & {
   content: string;
-  groupOpenid: string;
   messageId: string;
-  scope?: 'group' | 'user';
-  userOpenid?: string;
   sendTts?: (text: string) => Promise<void>;
-}
+};
 
 @Injectable()
 export class AgentService {
@@ -48,8 +50,7 @@ export class AgentService {
     const messages: AgentMessage[] = [
       {
         role: 'system',
-        content:
-          '你是一个 QQ 群机器人。请使用简洁、自然的中文回答。只有在确实需要时调用工具；工具返回的数据需要经过整理后再回复用户。不要编造工具没有返回的信息。',
+        content: `你是一个 QQ 机器人，当前处于${request.scope === 'user' ? '私聊' : '群聊'}。请使用简洁、自然的中文回答。只有在确实需要时调用工具；工具返回的数据需要经过整理后再回复用户。不要编造工具没有返回的信息。`,
       },
       ...this.memory.get(sessionKey),
       userMessage,
@@ -118,23 +119,22 @@ export class AgentService {
     userOpenid?: string,
     scope: 'group' | 'user' = 'group',
   ): void {
-    this.memory.clear(
-      this.getSessionKey({
-        groupOpenid,
-        scope,
-        userOpenid,
-      }),
-    );
+    const session: AgentSession =
+      scope === 'user'
+        ? { scope, userOpenid: userOpenid ?? groupOpenid }
+        : userOpenid
+          ? { scope: 'group-member', groupOpenid, userOpenid }
+          : { scope, groupOpenid };
+    this.memory.clear(this.getSessionKey(session));
   }
 
-  private getSessionKey(
-    request: Pick<AgentRequest, 'groupOpenid' | 'scope' | 'userOpenid'>,
-  ): string {
+  private getSessionKey(request: AgentSession): string {
     const scope = request.scope ?? 'group';
+    if (request.scope === 'group-member') {
+      return `qqbot:${this.appId}:group:${request.groupOpenid}:user:${request.userOpenid}`;
+    }
     const peerId =
-      scope === 'user'
-        ? (request.userOpenid ?? request.groupOpenid)
-        : request.groupOpenid;
+      request.scope === 'user' ? request.userOpenid : request.groupOpenid;
     return `qqbot:${this.appId}:${scope}:${peerId}`;
   }
 }

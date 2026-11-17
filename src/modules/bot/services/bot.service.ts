@@ -1,20 +1,30 @@
-import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
+import {
+  BadGatewayException,
+  Injectable,
+  OnModuleInit,
+  Logger,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
 
-import * as fs from 'fs';
-import * as path from 'path';
-import { BaseMessage } from '../dto/bot.message.dto.js';
+import type { BaseMessage } from '../dto/bot.message.dto.js';
 import { TtsService } from '../../tts/tts.service.js';
 import { MusicService } from '../../music/music.service.js';
-import { AudioConverterService } from './ffmpeg.service.js';
+
+interface QqAccessTokenResponse {
+  access_token: string;
+  expires_in: number | string;
+}
+
+interface QqMessageResponse {
+  id: string;
+  timestamp: string;
+}
 
 @Injectable()
 export class BotService implements OnModuleInit {
   private readonly logger = new Logger(BotService.name);
-  private readonly TEMP_DIR: string;
-  private readonly NGROK_URL: string;
   private readonly botConfig: {
     appId: string;
     clientSecret: string;
@@ -23,14 +33,11 @@ export class BotService implements OnModuleInit {
   private tokenExpireTime: number;
 
   constructor(
-    private readonly audioConverterService: AudioConverterService,
     private readonly ttsService: TtsService,
     private readonly musicService: MusicService,
     private readonly configService: ConfigService,
     private readonly httpService: HttpService,
   ) {
-    this.TEMP_DIR = this.configService.get<string>('AUDIO_TEMP_DIR');
-    this.NGROK_URL = this.configService.get<string>('NGROK_PATH');
     this.botConfig = {
       appId: this.configService.get<string>('QQ_APPID'),
       clientSecret: this.configService.get<string>('QQ_SECRET'),
@@ -38,42 +45,69 @@ export class BotService implements OnModuleInit {
   }
 
   async onModuleInit() {
-    void this.getAccessToken().catch((error) => {
-      this.logger.error('初始化机器人时出错:', error);
+    void this.getAccessToken().catch(() => {
+      this.logger.error('QQ bot initialization failed');
     });
   }
 
   // 获取访问令牌
-  async getAccessToken() {
+  async getAccessToken(): Promise<string> {
     try {
       const response = await firstValueFrom(
-        this.httpService.post('https://bots.qq.com/app/getAppAccessToken', {
-          appId: this.botConfig.appId,
-          clientSecret: this.botConfig.clientSecret,
-        }),
+        this.httpService.post<QqAccessTokenResponse>(
+          'https://bots.qq.com/app/getAppAccessToken',
+          {
+            appId: this.botConfig.appId,
+            clientSecret: this.botConfig.clientSecret,
+          },
+          { timeout: 15_000 },
+        ),
       );
 
       this.accessToken = response.data.access_token;
-      this.tokenExpireTime = Date.now() + response.data.expires_in * 1000;
+      this.tokenExpireTime =
+        Date.now() + Number(response.data.expires_in) * 1000;
       return this.accessToken;
     } catch (error) {
-      console.error('获取 access token 失败:', error);
+      this.logger.error(
+        '获取 access token 失败',
+        error instanceof Error ? error.stack : undefined,
+      );
       throw error;
     }
   }
 
   // 发送消息
-  async sendMessage(group_openid: string, content: BaseMessage) {
+  async sendMessage(
+    groupOpenid: string,
+    content: BaseMessage,
+  ): Promise<QqMessageResponse> {
+    return this.postMessage('groups', groupOpenid, content);
+  }
+
+  async sendPrivateMessage(
+    userOpenid: string,
+    content: BaseMessage,
+  ): Promise<QqMessageResponse> {
+    return this.postMessage('users', userOpenid, content);
+  }
+
+  private async postMessage(
+    scope: 'groups' | 'users',
+    peerId: string,
+    content: BaseMessage,
+  ): Promise<QqMessageResponse> {
     if (!this.accessToken || Date.now() >= this.tokenExpireTime) {
       await this.getAccessToken();
     }
 
     try {
       const response = await firstValueFrom(
-        this.httpService.post(
-          `https://api.sgroup.qq.com/v2/groups/${group_openid}/messages`,
+        this.httpService.post<QqMessageResponse>(
+          `https://api.sgroup.qq.com/v2/${scope}/${encodeURIComponent(peerId)}/messages`,
           content,
           {
+            timeout: 15_000,
             headers: {
               Authorization: `QQBot ${this.accessToken}`,
             },
@@ -82,7 +116,10 @@ export class BotService implements OnModuleInit {
       );
       return response.data;
     } catch (error) {
-      console.error('发送消息失败:', error);
+      this.logger.error(
+        `发送${scope === 'groups' ? '群聊' : '私聊'}消息失败`,
+        error instanceof Error ? error.stack : undefined,
+      );
       throw error;
     }
   }
@@ -203,287 +240,48 @@ export class BotService implements OnModuleInit {
     }
   }
 
-  // 发送固定测试语言
-  async sendTestTTSMessage(group_openid: string, message?: BaseMessage) {
-    if (!this.accessToken || Date.now() >= this.tokenExpireTime) {
-      await this.getAccessToken();
-    }
-
-    let tempSilkPath: string | null = null;
-    const content = message?.content;
-    const tempDir = this.TEMP_DIR;
-
-    try {
-      // 使用固定的测试音频文件路径
-      const testAudioPath = path.join(tempDir, `${content}.mp3`);
-
-      // 转换为silk格式
-      this.logger.debug('开始转换音频为 silk 格式...');
-      const fileUrl =
-        await this.audioConverterService.convertToSilk(testAudioPath);
-      tempSilkPath = fileUrl;
-      this.logger.debug('音频转换完成:', fileUrl);
-
-      const uploadUrl = `${this.NGROK_URL}/${fileUrl.replace(/\\/g, '/')}`;
-      this.logger.debug('准备上传音频, URL:', uploadUrl);
-
-      const uploadResponse = await firstValueFrom(
-        this.httpService.post(
-          `https://api.sgroup.qq.com/v2/groups/${group_openid}/files`,
-          {
-            file_type: 3, // 3 表示语音
-            url: uploadUrl, // 音频文件的URL
-            srv_send_msg: false, // 设置为false，我们稍后手动发送消息
-          },
-          {
-            headers: {
-              Authorization: `QQBot ${this.accessToken}`,
-            },
-          },
-        ),
-      ).catch((e) => {
-        throw new Error('Upload failed: ' + e);
-      });
-      console.log('Upload response:', uploadResponse?.data);
-
-      // 5. 获取file_info
-      const fileInfo = uploadResponse.data.file_info;
-
-      // 6. 发送语音消息
-      await firstValueFrom(
-        this.httpService.post(
-          `https://api.sgroup.qq.com/v2/groups/${group_openid}/messages`,
-          {
-            media: {
-              file_info: fileInfo,
-            },
-            ...message,
-          },
-          {
-            headers: {
-              Authorization: `QQBot ${this.accessToken}`,
-              'Content-Type': 'application/json',
-            },
-          },
-        ),
-      ).catch((e) => {
-        throw new Error('Send message failed: ' + e);
-      });
-    } finally {
-      // 只清理转换后的临时silk文件
-      try {
-        if (
-          tempSilkPath &&
-          (await fs.promises
-            .access(tempSilkPath)
-            .then(() => true)
-            .catch(() => false))
-        ) {
-          await fs.promises.unlink(tempSilkPath);
-          this.logger.debug('已清理临时 SILK 文件:', tempSilkPath);
-        }
-      } catch (cleanupError) {
-        this.logger.error('清理临时文件失败:', cleanupError);
-      }
-    }
+  async sendTTSMessage(
+    groupOpenid: string,
+    message: BaseMessage,
+  ): Promise<void> {
+    const audioUrl = await this.ttsService.createAudioUrl(message.content);
+    const fileInfo = await this.uploadVoice(groupOpenid, audioUrl);
+    await this.sendMessage(groupOpenid, {
+      msg_type: 7,
+      content: message.content,
+      msg_id: message.msg_id,
+      msg_seq: message.msg_seq ?? 1,
+      media: { file_info: fileInfo },
+    });
   }
 
-  // 处理TTS消息
-  async sendTTSMessage(group_openid: string, message?: BaseMessage) {
-    if (!this.accessToken || Date.now() >= this.tokenExpireTime) {
-      await this.getAccessToken();
-    }
-
-    let tempMp3Path: string | null = null;
-    let tempSilkPath: string | null = null;
-
+  private async uploadVoice(
+    groupOpenid: string,
+    audioUrl: string,
+  ): Promise<string> {
     try {
-      const textToConvert = message?.content;
-
-      // 使用Azure生成语音
-      const audioBuffer = await this.ttsService.textToSpeech(textToConvert);
-
-      // 保存为临时文件
-      const tempDir = this.TEMP_DIR;
-
-      const tempFilePath = path.join(tempDir, `audio_${Date.now()}.mp3`); // QQ语音一般使用silk格式
-      await fs.promises.writeFile(tempFilePath, audioBuffer);
-
-      tempMp3Path = tempFilePath;
-
-      const fileUrl =
-        await this.audioConverterService.convertToSilk(tempFilePath);
-      tempSilkPath = fileUrl;
-
-      // const fileUrl = 'xxx.com/uploads/audio/help.silk';
-
-      const uploadUrl = `${this.NGROK_URL}/${fileUrl.replace(/\\/g, '/')}`;
-
-      console.log('File URL:', fileUrl);
-      console.log('File UPLOAD URL:', uploadUrl);
-      // 4. 上传语音文件
-      const uploadResponse = await firstValueFrom(
-        this.httpService.post(
-          `https://api.sgroup.qq.com/v2/groups/${group_openid}/files`,
-          {
-            file_type: 3, // 3 表示语音
-            url: uploadUrl, // 音频文件的URL
-            srv_send_msg: false, // 设置为false，我们稍后手动发送消息
-          },
-          {
-            headers: {
-              Authorization: `QQBot ${this.accessToken}`,
-            },
-          },
-        ),
-      ).catch((e) => {
-        throw new Error('Upload failed: ' + e);
-      });
-      console.log('Upload response:', uploadResponse?.data);
-
-      // 5. 获取file_info
-      const fileInfo = uploadResponse.data.file_info;
-
-      // 6. 发送语音消息
-      await firstValueFrom(
-        this.httpService.post(
-          `https://api.sgroup.qq.com/v2/groups/${group_openid}/messages`,
-          {
-            media: {
-              file_info: fileInfo,
-            },
-            ...message,
-          },
-          {
-            headers: {
-              Authorization: `QQBot ${this.accessToken}`,
-              'Content-Type': 'application/json',
-            },
-          },
-        ),
-      ).catch((e) => {
-        throw new Error('Send message failed: ' + e);
-      });
-
-      // 7. 清理临时文件
-      await fs.promises.unlink(tempFilePath);
-    } catch (error) {
-      console.error('Error sending voice message:', error);
-    } finally {
-      // 清理所有临时文件
-      try {
-        if (
-          tempMp3Path &&
-          (await fs.promises
-            .access(tempMp3Path)
-            .then(() => true)
-            .catch(() => false))
-        ) {
-          await fs.promises.unlink(tempMp3Path);
-          console.log('Cleaned up MP3 temp file:', tempMp3Path);
-        }
-        if (
-          tempSilkPath &&
-          (await fs.promises
-            .access(tempSilkPath)
-            .then(() => true)
-            .catch(() => false))
-        ) {
-          await fs.promises.unlink(tempSilkPath);
-          console.log('Cleaned up SILK temp file:', tempSilkPath);
-        }
-      } catch (cleanupError) {
-        console.error('Error cleaning up temp files:', cleanupError);
+      if (!this.accessToken || Date.now() >= this.tokenExpireTime) {
+        await this.getAccessToken();
       }
-    }
-  }
-
-  /**
-   * @description [发送文件消息](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/send-receive/rich-media.html#%E7%94%A8%E4%BA%8E%E7%BE%A4%E8%81%8A)
-   * @param group_openid
-   * @param filePath
-   * @param fileType 媒体类型：1 图片，2 视频，3 语音，4 文件（暂不开放）
-   * @param message
-   */
-  async sendFileMessage(
-    group_openid: string,
-    filePath: string,
-    fileType: number,
-    message?: BaseMessage,
-  ) {
-    if (!this.accessToken || Date.now() >= this.tokenExpireTime) {
-      await this.getAccessToken();
-    }
-
-    try {
-      // 检查文件是否存在
-      if (!filePath) {
-        throw new Error(`文件不存在: ${filePath}`);
+      const response = await firstValueFrom(
+        this.httpService.post<{ file_info?: string }>(
+          'https://api.sgroup.qq.com/v2/groups/' +
+            encodeURIComponent(groupOpenid) +
+            '/files',
+          { file_type: 3, url: audioUrl, srv_send_msg: false },
+          {
+            headers: { Authorization: 'QQBot ' + this.accessToken },
+            timeout: 30_000,
+          },
+        ),
+      );
+      if (!response.data?.file_info) {
+        throw new Error('QQ did not return voice file info');
       }
-
-      // 上传文件
-      const uploadResponse = await firstValueFrom(
-        this.httpService.post(
-          `https://api.sgroup.qq.com/v2/groups/${group_openid}/files`,
-          {
-            file_type: fileType,
-            url: filePath, // 文件的URL
-            srv_send_msg: false, // 设置为false，我们稍后手动发送消息
-          },
-          {
-            headers: {
-              Authorization: `QQBot ${this.accessToken}`,
-              'Content-Type': 'application/json',
-            },
-            timeout: 60 * 1000, // 设置超时时间为60秒
-          },
-        ),
-      ).catch((e) => {
-        console.error('上传文件异常:', {
-          status: e.response?.status,
-          statusText: e.response?.statusText,
-          data: e.response?.data,
-          message: e.message,
-          code: e.code,
-        });
-
-        throw new Error('Upload failed: ' + e);
-      });
-
-      console.log('Upload response:', uploadResponse?.data);
-
-      // 获取file_info
-      const fileInfo = uploadResponse.data.file_info;
-
-      // 发送消息，根据官方文档，当msg_type=7时，content字段需要填入一个值
-      await firstValueFrom(
-        this.httpService.post(
-          `https://api.sgroup.qq.com/v2/groups/${group_openid}/messages`,
-          {
-            media: {
-              file_info: fileInfo,
-            },
-            ...message,
-          },
-          {
-            headers: {
-              Authorization: `QQBot ${this.accessToken}`,
-              'Content-Type': 'application/json',
-            },
-          },
-        ),
-      ).catch((e) => {
-        throw new Error('Send message failed: ' + e);
-      });
-    } catch (error) {
-      this.logger.error('发送文件消息失败:', error?.response?.data);
-      // 发送错误提示
-      await this.sendMessage(group_openid, {
-        msg_type: 0,
-        content: '抱歉，发送文件失败，请稍后重试',
-        msg_id: message?.msg_id,
-      });
-      throw error;
+      return response.data.file_info;
+    } catch {
+      this.logger.error('QQ voice upload failed');
+      throw new BadGatewayException('QQ 语音上传失败，请稍后重试');
     }
   }
 }

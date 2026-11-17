@@ -1,5 +1,49 @@
 # TTS
 
 - 源码：`src/modules/tts/`
-- 关注内容：Azure Speech 配置、文本转语音和音频文件处理。
-- 详细配置和音频流程按主题拆分到本目录。
+- 提供方：MiniMax 同步语音合成 API，`POST /v1/t2a_v2`。
+- 输出：非流式、单声道 MP3，32 kHz 采样率、128 kbps 码率。
+
+## 配置
+
+```dotenv
+MINIMAX_API_KEY=your-minimax-api-key
+MINIMAX_BASE_URL=https://api.minimax.cn
+MINIMAX_TTS_MODEL=speech-2.8-turbo
+MINIMAX_VOICE_ID=female-shaonv
+MINIMAX_TIMEOUT_MS=30000
+```
+
+密钥通过 Bearer header 发送。模型和音色可更换为账户支持的版本及已授权的音色；超时单位为毫秒，必须为正整数。没有密钥时应用仍可启动，调用语音功能返回明确的不可用提示，不影响 DeepSeek 文本对话。
+
+## 群聊语音
+
+`/TTS 要朗读的内容` 和 Agent 的 `text_to_speech` 工具调用同一个语音链路：
+
+1. MiniMax 使用 `stream: false`、`output_format: url` 和 `audio_setting.format: mp3` 返回临时音频链接。
+2. 检查业务状态码为 0、音频状态为 2，并确认 URL 有效。
+3. 将链接传给 QQ 群媒体接口 `/v2/groups/{group_openid}/files`，使用 `file_type: 3`、`srv_send_msg: false`。
+4. 使用返回的 `file_info` 发送 `msg_type: 7`，绑定当前消息的 `msg_id`。
+
+QQ 群媒体接口支持 MP3，平台负责下载与转存。MiniMax 链接有效期为 24 小时，生成后立即交给 QQ，不缓存链接，不落地音频文件。该流程不依赖本地编码程序或公开的音频静态资源地址。
+
+Agent 工具最多接受 500 个字符。同一轮语音及后续文字使用递增的 `msg_seq`。语音功能目前用于群聊，私聊保持文本对话。
+
+`/TTS` 缺少文本时返回用法；配置、生成或上传失败时返回文字提示。Agent 工具失败会作为工具结果交给模型处理，不报告虚假的发送成功。
+
+## HTTP 接口
+
+- `GET /api/tts/test`：保留连通性检查。
+- `POST /api/tts/synthesize`：接收 JSON `{ "text": "你好" }`，返回 HTTP 200、`audio/mpeg` 和下载文件名 `speech.mp3`。
+- 请求文本必须非空，长度小于 10000 个字符；错误参数返回 400。
+- 未配置密钥返回 503；MiniMax 请求失败、业务失败或返回无效音频时返回 502。
+
+下载接口请求 `output_format: hex`，严格校验 hex 后在内存中解码为 MP3。接口路径保留，下载格式改为 MP3，调用方需要使用对应的 MIME 类型和文件后缀。
+
+## 迁移与验证
+
+旧的 Ollama、漫画模块及其 API、命令、工具、脚本已经删除。旧的 Azure 语音实现、本地转换和测试音频发送代码也已删除。环境配置移除 `OLLAMA_URL`、`JMCOMIC_URL`、`AZURE_TTS_KEY`、`AZURE_TTS_REGION`、`AUDIO_TEMP_DIR`、`NGROK_PATH` 和 `FFMPEG_PATH`，改用上述 MiniMax 配置。
+
+部署时更新依赖、填写 `MINIMAX_API_KEY` 后重新构建并重启。自动化测试 mock MiniMax 和 QQ，覆盖 MP3 解码、失败响应、媒体上传、请求校验和消息序号；真实音色、账户权限及 QQ 转存需使用自己的账户联调。
+
+官方依据：[MiniMax 同步语音合成](https://platform.minimax.cn/docs/api-reference/speech-t2a-http)、[MiniMax 系统音色](https://platform.minimax.cn/docs/faq/system-voice-id)、[QQ 群聊富媒体上传](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_files.post.html)。

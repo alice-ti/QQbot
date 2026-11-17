@@ -3,6 +3,7 @@ import { AgentToolRegistryService } from './agent-tool-registry.service.js';
 import { ConversationMemoryService } from './memory/conversation-memory.service.js';
 import type {
   AgentCompletion,
+  AgentMessage,
   AgentProvider,
   AgentTool,
 } from './interfaces/index.js';
@@ -74,5 +75,79 @@ describe('AgentService', () => {
       { role: 'user', content: 'call the tool' },
       { role: 'assistant', content: 'Tool execution complete' },
     ]);
+  });
+
+  it('keeps follow-up history and isolates group members, groups, and private chats', async () => {
+    const calls: AgentMessage[][] = [];
+    const provider: AgentProvider = {
+      complete: async (messages) => {
+        calls.push([...messages]);
+        return { message: { role: 'assistant', content: 'reply' } };
+      },
+    };
+    const service = new AgentService(
+      provider,
+      new ConversationMemoryService(),
+      new AgentToolRegistryService(),
+      { get: () => 'test-app' } as never,
+    );
+    const message = {
+      scope: 'group-member' as const,
+      groupOpenid: 'group-1',
+      userOpenid: 'user-1',
+      messageId: 'message-1',
+      content: 'first',
+    };
+
+    await service.reply(message);
+    await service.reply({ ...message, content: 'follow-up' });
+    await service.reply({ ...message, userOpenid: 'user-2' });
+    await service.reply({ ...message, groupOpenid: 'group-2' });
+    await service.reply({
+      scope: 'user',
+      userOpenid: 'user-1',
+      messageId: 'private-1',
+      content: 'private',
+    });
+    await service.reply({
+      scope: 'user',
+      userOpenid: 'user-1',
+      messageId: 'private-2',
+      content: 'private follow-up',
+    });
+    await service.reply({
+      scope: 'user',
+      userOpenid: 'user-2',
+      messageId: 'private-3',
+      content: 'another user',
+    });
+
+    expect(calls[1].slice(1)).toEqual([
+      { role: 'user', content: 'first' },
+      { role: 'assistant', content: 'reply' },
+      { role: 'user', content: 'follow-up' },
+    ]);
+    expect(calls[2]).toHaveLength(2);
+    expect(calls[3]).toHaveLength(2);
+    expect(calls[4]).toHaveLength(2);
+    expect(calls[5].slice(1)).toEqual([
+      { role: 'user', content: 'private' },
+      { role: 'assistant', content: 'reply' },
+      { role: 'user', content: 'private follow-up' },
+    ]);
+    expect(calls[6]).toHaveLength(2);
+    expect(calls[4][0].content).toContain('私聊');
+
+    service.clearSession('group-1', 'user-1');
+    await service.reply(message);
+    expect(calls[7]).toHaveLength(2);
+    service.clearSession('user-1', undefined, 'user');
+    await service.reply({
+      scope: 'user',
+      userOpenid: 'user-1',
+      messageId: 'private-4',
+      content: 'new private conversation',
+    });
+    expect(calls[8]).toHaveLength(2);
   });
 });

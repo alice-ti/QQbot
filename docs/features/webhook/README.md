@@ -34,7 +34,7 @@ QQ 使用 `op: 13` 验证回调地址。请求示例：
 
 普通通知使用 `op: 0`，必须携带 `X-Signature-Ed25519` 和 `X-Signature-Timestamp`。Nest 在启动时启用 `rawBody: true`，`WebhookSignatureGuard` 使用时间戳的 UTF-8 字节与 `req.rawBody` 拼接后验签；不得使用解析后重新序列化的 JSON。缺失 headers、签名错误或请求体被改动返回 401。
 
-验签成功后，`WebhookController` 校验事件并交给 `BotEventService`。支持的群消息先检查参数、去重并提交后台任务，然后返回 HTTP 200：
+验签成功后，`WebhookController` 校验事件并交给 `BotEventService`。支持的消息先检查参数、去重并提交后台任务，然后返回 HTTP 200：
 
 ```json
 { "op": 12 }
@@ -42,12 +42,14 @@ QQ 使用 `op: 13` 验证回调地址。请求示例：
 
 重复事件和暂不处理的事件类型同样返回 ACK。格式错误的事件返回 400。固定命令和 Agent 都在后台执行，通过 QQ 消息 API 回复，不占用 HTTP 回调响应时间。
 
+支持 `GROUP_AT_MESSAGE_CREATE`、`GROUP_MESSAGE_CREATE` 和 `C2C_MESSAGE_CREATE`。群全量消息先按发言成员检查 @ 唤醒及续聊窗口，不满足规则时只 ACK；私聊校验 `author.user_openid` 后调用独立单聊回复接口。规则和 QQ 平台配置见 [群聊续聊与私聊](../bot/conversations.md)。
+
 ## 模块边界与运行限制
 
 - `WebhookController`：唯一的回调路由、payload 校验、地址验证响应与 ACK。
 - `WebhookSignatureGuard`：普通事件的请求签名校验。
 - `WebhookService`：统一的 Ed25519 密钥派生、签名和验签。
-- `BotEventService`：业务参数校验、消息去重、后台执行和错误日志。
+- `BotEventService`：群聊与私聊参数校验、消息去重、会话排队、后台执行和错误日志。
 
 `WebhookModule` 导入 `BotModule`，调用其导出的 `BotEventService`；没有 controller 间的 HTTP 转发。旧的两套签名中间件已经移除。
 

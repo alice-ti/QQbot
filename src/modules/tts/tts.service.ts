@@ -1,54 +1,136 @@
+import { HttpService } from '@nestjs/axios';
+import {
+  BadGatewayException,
+  BadRequestException,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Injectable } from '@nestjs/common';
-import * as sdk from 'microsoft-cognitiveservices-speech-sdk';
+import { firstValueFrom } from 'rxjs';
+
+interface MiniMaxSpeechResponse {
+  base_resp?: { status_code: number };
+  data?: { audio?: string; status?: number };
+}
 
 @Injectable()
 export class TtsService {
-  private speechConfig: sdk.SpeechConfig;
+  private readonly logger = new Logger(TtsService.name);
+  private readonly apiKey: string;
+  private readonly baseUrl: string;
+  private readonly model: string;
+  private readonly voiceId: string;
+  private readonly timeoutMs: number;
 
-  constructor(private configService: ConfigService) {
-    // 从环境变量获取配置
-    const subscriptionKey = this.configService.get<string>('AZURE_TTS_KEY');
-    const region = this.configService.get<string>('AZURE_TTS_REGION');
-
-    // 初始化 Azure TTS 配置
-    this.speechConfig = sdk.SpeechConfig.fromSubscription(
-      subscriptionKey,
-      region,
+  constructor(
+    configService: ConfigService,
+    private readonly httpService: HttpService,
+  ) {
+    this.apiKey = configService.get<string>('MINIMAX_API_KEY')?.trim() ?? '';
+    this.baseUrl = (
+      configService.get<string>('MINIMAX_BASE_URL')?.trim() ||
+      'https://api.minimax.cn'
+    ).replace(/\/$/, '');
+    this.model =
+      configService.get<string>('MINIMAX_TTS_MODEL')?.trim() ||
+      'speech-2.8-turbo';
+    this.voiceId =
+      configService.get<string>('MINIMAX_VOICE_ID')?.trim() || 'female-shaonv';
+    this.timeoutMs = Number(
+      configService.get<string>('MINIMAX_TIMEOUT_MS') ?? 30_000,
     );
-    this.speechConfig.speechSynthesisVoiceName = 'zh-CN-XiaoxiaoNeural'; // 设置默认语音
+    if (!Number.isSafeInteger(this.timeoutMs) || this.timeoutMs <= 0) {
+      throw new Error('MINIMAX_TIMEOUT_MS must be a positive integer');
+    }
+  }
+
+  async createAudioUrl(text: string): Promise<string> {
+    const audio = await this.synthesize(text, 'url');
+    try {
+      const url = new URL(audio);
+      if (url.protocol === 'https:' && !url.username && !url.password) {
+        return url.toString();
+      }
+    } catch {
+      // 不记录带临时签名的音频地址。
+    }
+    throw new BadGatewayException('MiniMax 返回的音频地址无效');
   }
 
   async textToSpeech(text: string): Promise<Buffer> {
-    return new Promise((resolve, reject) => {
-      // 创建音频输出流
-      const audioOutputStream = sdk.AudioOutputStream.createPullStream();
+    const audio = await this.synthesize(text, 'hex');
+    if (!/^(?:[0-9a-f]{2})+$/i.test(audio)) {
+      throw new BadGatewayException('MiniMax 返回的音频数据无效');
+    }
+    return Buffer.from(audio, 'hex');
+  }
 
-      // 创建音频配置
-      const audioConfig = sdk.AudioConfig.fromStreamOutput(audioOutputStream);
+  private async synthesize(
+    text: string,
+    outputFormat: 'url' | 'hex',
+  ): Promise<string> {
+    if (
+      typeof text !== 'string' ||
+      !text.trim() ||
+      text.trim().length >= 10_000
+    ) {
+      throw new BadRequestException('语音文本长度应为 1 至 9999 个字符');
+    }
+    if (!this.apiKey) {
+      throw new ServiceUnavailableException('尚未配置 MiniMax 语音服务');
+    }
 
-      // 创建语音合成器
-      const synthesizer = new sdk.SpeechSynthesizer(
-        this.speechConfig,
-        audioConfig,
+    let result: MiniMaxSpeechResponse;
+    try {
+      const response = await firstValueFrom(
+        this.httpService.post<MiniMaxSpeechResponse>(
+          this.baseUrl + '/v1/t2a_v2',
+          {
+            model: this.model,
+            text: text.trim(),
+            stream: false,
+            output_format: outputFormat,
+            voice_setting: {
+              voice_id: this.voiceId,
+              speed: 1,
+              vol: 1,
+              pitch: 0,
+            },
+            audio_setting: {
+              sample_rate: 32000,
+              bitrate: 128000,
+              format: 'mp3',
+              channel: 1,
+            },
+          },
+          {
+            headers: { Authorization: 'Bearer ' + this.apiKey },
+            timeout: this.timeoutMs,
+            maxContentLength: 20 * 1024 * 1024,
+          },
+        ),
       );
+      result = response.data;
+    } catch {
+      // Axios 错误对象可能包含 Authorization 和请求正文，不直接输出。
+      this.logger.error('MiniMax speech synthesis request failed');
+      throw new BadGatewayException('语音服务暂时不可用，请稍后重试');
+    }
 
-      // 开始语音合成
-      synthesizer.speakTextAsync(
-        text,
-        (result) => {
-          const { audioData } = result;
-
-          synthesizer.close();
-
-          // 返回音频数据
-          resolve(Buffer.from(audioData));
-        },
-        (error) => {
-          synthesizer.close();
-          reject(error);
-        },
+    if (
+      result?.base_resp?.status_code !== 0 ||
+      result.data?.status !== 2 ||
+      typeof result.data.audio !== 'string' ||
+      !result.data.audio
+    ) {
+      this.logger.warn(
+        'MiniMax speech synthesis failed (code: ' +
+          (result?.base_resp?.status_code ?? 'missing') +
+          ')',
       );
-    });
+      throw new BadGatewayException('MiniMax 语音合成失败，请稍后重试');
+    }
+    return result.data.audio;
   }
 }

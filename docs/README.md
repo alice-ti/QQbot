@@ -17,10 +17,8 @@
 | QQ 机器人 | `src/modules/bot/`     | [`features/bot/`](./features/bot/)         |
 | 音乐      | `src/modules/music/`   | [`features/music/`](./features/music/)     |
 | TTS       | `src/modules/tts/`     | [`features/tts/`](./features/tts/)         |
-| JMComic   | `src/modules/jmcomic/` | [`features/jmcomic/`](./features/jmcomic/) |
-| Ollama    | `src/modules/ollama/`  | [`features/ollama/`](./features/ollama/)   |
 | Webhook   | `src/modules/webhook/` | [`features/webhook/`](./features/webhook/) |
-| Agent     | `src/modules/agent/`   | [`features/agent/`](./features/agent/)   |
+| Agent     | `src/modules/agent/`   | [`features/agent/`](./features/agent/)     |
 
 每个 feature 目录可以继续按主题拆分，例如 `commands.md`、`flow.md`、`configuration.md` 和 `api.md`。不要把不同 feature 的业务规则混在同一个文档中。
 

@@ -1,5 +1,7 @@
 import { Type } from 'class-transformer';
 import {
+  IsArray,
+  IsBoolean,
   IsNotEmpty,
   IsObject,
   IsOptional,
@@ -10,11 +12,33 @@ import {
 export class GroupMessageAuthorDto {
   @IsOptional()
   @IsString()
+  id?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  bot?: boolean;
+
+  @IsOptional()
+  @IsString()
   member_openid?: string;
 
   @IsOptional()
   @IsString()
   user_openid?: string;
+}
+
+export class GroupMentionDto {
+  @IsOptional()
+  @IsString()
+  id?: string;
+
+  @IsOptional()
+  @IsString()
+  member_openid?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  is_you?: boolean;
 }
 
 export class GroupMessageDto {
@@ -34,4 +58,34 @@ export class GroupMessageDto {
   @ValidateNested()
   @Type(() => GroupMessageAuthorDto)
   author?: GroupMessageAuthorDto;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => GroupMentionDto)
+  mentions?: GroupMentionDto[];
+}
+
+export class C2cMessageAuthorDto {
+  @IsString()
+  @IsNotEmpty()
+  user_openid: string;
+
+  @IsOptional()
+  @IsBoolean()
+  bot?: boolean;
+}
+
+export class C2cMessageDto {
+  @IsString()
+  @IsNotEmpty()
+  id: string;
+
+  @IsString()
+  content: string;
+
+  @IsObject()
+  @ValidateNested()
+  @Type(() => C2cMessageAuthorDto)
+  author: C2cMessageAuthorDto;
 }

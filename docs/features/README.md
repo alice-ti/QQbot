@@ -7,8 +7,6 @@
 - [`bot/`](./bot/)：QQ 消息接收、命令分发和机器人编排。
 - [`music/`](./music/)：QQ 音乐、网易云音乐搜索和音乐卡片消息。
 - [`tts/`](./tts/)：文本转语音和音频处理。
-- [`jmcomic/`](./jmcomic/)：漫画搜索、图片和 PDF 下载。
-- [`ollama/`](./ollama/)：Ollama 对话接口。
 - [`webhook/`](./webhook/)：Webhook 回调和签名校验。
 - [`agent/`](./agent/)：DeepSeek 对话、会话记忆和受控 Agent 工具。
 

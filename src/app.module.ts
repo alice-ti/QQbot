@@ -9,8 +9,6 @@ import { AppService } from './app.service.js';
 import { BotModule } from './modules/bot/bot.module.js';
 import { TtsModule } from './modules/tts/tts.module.js';
 import { MusicModule } from './modules/music/music.module.js';
-import { OllamaModule } from './modules/ollama/ollama.module.js';
-import { JmcomicModule } from './modules/jmcomic/jmcomic.module.js';
 import { WebhookModule } from './modules/webhook/webhook.module.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -27,8 +25,6 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
     BotModule,
     TtsModule,
     MusicModule,
-    OllamaModule,
-    JmcomicModule,
     WebhookModule,
   ],
   controllers: [AppController],
