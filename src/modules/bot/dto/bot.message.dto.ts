@@ -1,5 +1,5 @@
 // 消息类型枚举
-enum MsgType {
+export enum MsgType {
   Text = 0,
   Markdown = 2,
   Ark = 3,

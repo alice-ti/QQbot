@@ -6,6 +6,7 @@ import { AgentService } from '../../agent/agent.service.js';
 import type { ImageInput } from '../../vision/interfaces/image-understanding.interface.js';
 import { BotCommand } from '../constants/commands.js';
 import { C2cMessageDto, GroupMessageDto } from '../dto/bot-event.dto.js';
+import { MsgType } from '../dto/bot.message.dto.js';
 import { SongCommandHandler } from '../handlers/song-command.handler.js';
 import { TTSCommandHandler } from '../handlers/tts-command.handler.js';
 import type { CommandHandler } from '../interfaces/command-handler.interface.js';
@@ -213,8 +214,8 @@ export class BotEventService implements OnModuleDestroy {
         ...(images.length > 0 ? { images } : {}),
       });
       await this.botService.sendPrivateMessage(peerId, {
-        msg_type: 0,
-        content: reply,
+        msg_type: MsgType.Markdown,
+        markdown: { content: reply },
         msg_id: id,
       });
       return;
@@ -246,8 +247,8 @@ export class BotEventService implements OnModuleDestroy {
         }),
     });
     await this.botService.sendMessage(peerId, {
-      msg_type: 0,
-      content: reply,
+      msg_type: MsgType.Markdown,
+      markdown: { content: reply },
       msg_id: id,
       msg_seq: ++messageSequence,
     });

@@ -24,7 +24,13 @@ describe('QQ webhook (e2e)', () => {
   let commands: string[];
   let agentMessages: string[];
   let replies: string[];
-  let privateReplies: { userOpenid: string; content: string; msg_id: string }[];
+  let privateReplies: {
+    userOpenid: string;
+    content?: string;
+    markdown?: { content: string };
+    msg_type: number;
+    msg_id: string;
+  }[];
   let agentRequests: AgentRequest[];
   let commandWork: Promise<void> | undefined;
   let agentWork: Promise<void> | undefined;
@@ -87,9 +93,13 @@ describe('QQ webhook (e2e)', () => {
       .useValue({
         sendMessage: async (
           _group: string,
-          message: { content: string; msg_seq?: number },
+          message: {
+            content?: string;
+            markdown?: { content: string };
+            msg_seq?: number;
+          },
         ) => {
-          replies.push(message.content);
+          replies.push(message.markdown?.content ?? message.content ?? '');
           textSequences.push(message.msg_seq);
         },
         sendTTSMessage: async (
@@ -100,7 +110,12 @@ describe('QQ webhook (e2e)', () => {
         },
         sendPrivateMessage: async (
           userOpenid: string,
-          message: { content: string; msg_id: string },
+          message: {
+            content?: string;
+            markdown?: { content: string };
+            msg_type: number;
+            msg_id: string;
+          },
         ) => {
           privateReplies.push({ userOpenid, ...message });
         },
@@ -340,9 +355,9 @@ describe('QQ webhook (e2e)', () => {
     expect(privateReplies).toEqual([
       {
         userOpenid: 'user-1',
-        content: 'Agent reply',
+        markdown: { content: 'Agent reply' },
         msg_id: 'private-1',
-        msg_type: 0,
+        msg_type: 2,
       },
     ]);
     expect(replies).toEqual([]);
