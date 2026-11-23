@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { HttpModule } from '@nestjs/axios';
 import { ConfigModule } from '@nestjs/config';
 import { MusicModule } from '../music/music.module.js';
+import { VisionModule } from '../vision/vision.module.js';
 import { AgentService } from './agent.service.js';
 import { AgentToolRegistryService } from './agent-tool-registry.service.js';
 import { ConversationMemoryService } from './memory/conversation-memory.service.js';
@@ -10,7 +11,7 @@ import { MusicSearchTool } from './tools/music-search.tool.js';
 import { TtsTool } from './tools/tts.tool.js';
 
 @Module({
-  imports: [ConfigModule, HttpModule, MusicModule],
+  imports: [ConfigModule, HttpModule, MusicModule, VisionModule],
   providers: [
     AgentService,
     AgentToolRegistryService,

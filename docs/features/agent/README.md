@@ -12,7 +12,7 @@
 ```dotenv
 DEEPSEEK_API_KEY=your-api-key
 DEEPSEEK_BASE_URL=https://api.deepseek.com
-DEEPSEEK_MODEL=deepseek-chat
+DEEPSEEK_MODEL=deepseek-flash
 DEEPSEEK_TIMEOUT_MS=30000
 ```
 
@@ -38,3 +38,7 @@ Agent 工具采用注册表模式。每个工具提供名称、说明、JSON Sch
 QQ Webhook 在验签并接受事件后返回 HTTP `200` 和 `{ "op": 12 }`。`BotEventService` 在后台分发固定命令或调用 Agent，模型请求和工具执行完成后通过 QQ 消息接口回复。固定命令仍然优先执行；任务及会话保存在内存中，进程重启后不恢复。
 
 同一群成员或私聊会话按接收顺序执行，后续消息读取上一轮完成后的上下文。群聊免 @ 续聊的配置和平台权限见 [群聊续聊与私聊](../bot/conversations.md)。
+
+## 图片消息
+
+QQ 消息中的 `attachments` 图片会先交给独立的图片理解 provider，再把图片描述作为不可信参考文本交给现有 Agent。图片理解与文本 Agent 共用 `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL` 和 `DEEPSEEK_TIMEOUT_MS` 配置，默认模型为 `deepseek-flash`。图片 URL 只在处理当前消息时使用，不会写入会话记忆。每条消息最多处理 4 张 HTTPS 图片。

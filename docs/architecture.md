@@ -10,6 +10,7 @@
 | `src/modules/webhook/` | 唯一 QQ 回调入口、地址验证、原始请求体验签和 ACK         |
 | `src/modules/bot/`     | QQ 事件校验、去重、续聊窗口、会话队列、命令分发和 QQ API |
 | `src/modules/agent/`   | DeepSeek 对话、会话记忆、工具注册与调用                  |
+| `src/modules/vision/`  | 图片理解 provider，与文本 Agent 分离并复用 DeepSeek 配置  |
 | `src/modules/music/`   | 音乐搜索和平台 provider                                  |
 | `src/modules/tts/`     | MiniMax 语音合成、音频响应校验和 TTS HTTP 接口           |
 

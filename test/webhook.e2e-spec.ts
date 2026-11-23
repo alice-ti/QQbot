@@ -348,6 +348,36 @@ describe('QQ webhook (e2e)', () => {
     expect(replies).toEqual([]);
   });
 
+  it('forwards private image attachments even when the caption is empty', async () => {
+    const imageMessage = privateMessage('private-image-1', '');
+    imageMessage.d.attachments = [
+      {
+        content_type: 'image/png',
+        url: 'https://cdn.example.com/image.png',
+      },
+    ];
+
+    await signedPost(JSON.stringify(imageMessage))
+      .expect(200)
+      .expect({ op: 12 });
+    await app.get(BotEventService).onModuleDestroy();
+
+    expect(agentRequests).toEqual([
+      {
+        scope: 'user',
+        content: '',
+        userOpenid: 'user-1',
+        messageId: 'private-image-1',
+        images: [
+          {
+            contentType: 'image/png',
+            url: 'https://cdn.example.com/image.png',
+          },
+        ],
+      },
+    ]);
+  });
+
   it.each([
     {},
     { id: '1', content: 'hello' },

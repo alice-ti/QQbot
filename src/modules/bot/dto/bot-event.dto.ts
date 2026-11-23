@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
+  IsInt,
   IsNotEmpty,
   IsObject,
   IsOptional,
@@ -41,6 +42,32 @@ export class GroupMentionDto {
   is_you?: boolean;
 }
 
+export class MessageAttachmentDto {
+  @IsOptional()
+  @IsString()
+  content_type?: string;
+
+  @IsOptional()
+  @IsString()
+  url?: string;
+
+  @IsOptional()
+  @IsString()
+  filename?: string;
+
+  @IsOptional()
+  @IsInt()
+  width?: number;
+
+  @IsOptional()
+  @IsInt()
+  height?: number;
+
+  @IsOptional()
+  @IsInt()
+  size?: number;
+}
+
 export class GroupMessageDto {
   @IsString()
   @IsNotEmpty()
@@ -64,6 +91,12 @@ export class GroupMessageDto {
   @ValidateNested({ each: true })
   @Type(() => GroupMentionDto)
   mentions?: GroupMentionDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => MessageAttachmentDto)
+  attachments?: MessageAttachmentDto[];
 }
 
 export class C2cMessageAuthorDto {
@@ -88,4 +121,10 @@ export class C2cMessageDto {
   @ValidateNested()
   @Type(() => C2cMessageAuthorDto)
   author: C2cMessageAuthorDto;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => MessageAttachmentDto)
+  attachments?: MessageAttachmentDto[];
 }

@@ -1,6 +1,6 @@
 # XAKU
 
-基于 NestJS 的 QQ 机器人，使用 Webhook 接收群聊和私聊消息，通过 DeepSeek 对话并调用音乐搜索、MiniMax 语音工具。
+基于 NestJS 的 QQ 机器人，使用 Webhook 接收群聊和私聊消息，通过 DeepSeek 对话和图片理解，并调用音乐搜索、MiniMax 语音工具。
 
 ## 本地启动
 
@@ -22,6 +22,7 @@ pnpm start:dev
 - QQ 回调地址：`POST /api/bot/webhook`。
 - 群里 @ 唤醒后，同群同成员可以短时间免 @ 续聊；默认空闲 2 分钟后结束。
 - 私聊直接进行文本对话，群聊和私聊历史相互隔离。
+- 群聊和私聊支持图片理解，图片先由 `deepseek-flash` 生成描述，再交给文本 Agent 回复。
 - 群聊固定命令：`/TTS 文本`、`/SONG 歌名`。
 - MiniMax 直接生成 MP3，QQ 从音频链接转存后发送语音。
 - `POST /api/tts/synthesize` 接收 `{ "text": "你好" }` 并返回 MP3。

@@ -9,5 +9,6 @@
 - [`tts/`](./tts/)：文本转语音和音频处理。
 - [`webhook/`](./webhook/)：Webhook 回调和签名校验。
 - [`agent/`](./agent/)：DeepSeek 对话、会话记忆和受控 Agent 工具。
+- [`vision/`](./vision/)：QQ 图片附件理解和视觉模型 provider。
 
 新增业务模块时，同时创建对应的 feature 子目录和入口 README；业务细节再按主题拆分为独立 Markdown 文件。

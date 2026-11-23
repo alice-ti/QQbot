@@ -3,6 +3,7 @@ import type { OnModuleDestroy } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { AgentService } from '../../agent/agent.service.js';
+import type { ImageInput } from '../../vision/interfaces/image-understanding.interface.js';
 import { BotCommand } from '../constants/commands.js';
 import { C2cMessageDto, GroupMessageDto } from '../dto/bot-event.dto.js';
 import { SongCommandHandler } from '../handlers/song-command.handler.js';
@@ -17,6 +18,7 @@ interface BotMessage {
   userOpenid?: string;
   id: string;
   content: string;
+  images: ImageInput[];
   mentioned: boolean;
 }
 
@@ -119,13 +121,16 @@ export class BotEventService implements OnModuleDestroy {
       if (validateSync(message).length > 0) {
         throw new BadRequestException('Invalid QQ private message');
       }
-      if (message.author.bot || !message.content.trim()) return;
+      const images = this.extractImages(message.attachments);
+      if (message.author.bot) return;
+      if (!message.content.trim() && images.length === 0) return;
       return {
         scope: 'user',
         peerId: message.author.user_openid,
         userOpenid: message.author.user_openid,
         id: message.id,
         content: message.content.trim(),
+        images,
         mentioned: false,
       };
     }
@@ -162,7 +167,8 @@ export class BotEventService implements OnModuleDestroy {
       }
     }
     content = content.trim();
-    if (!content) return;
+    const images = this.extractImages(message.attachments);
+    if (!content && images.length === 0) return;
 
     return {
       scope: 'group',
@@ -173,18 +179,38 @@ export class BotEventService implements OnModuleDestroy {
         message.author?.id,
       id: message.id,
       content,
+      images,
       mentioned,
     };
   }
 
+  private extractImages(
+    attachments: Array<{ content_type?: string; url?: string }> | undefined,
+  ): ImageInput[] {
+    return (attachments ?? [])
+      .filter((attachment) => {
+        const contentType = attachment.content_type?.toLowerCase();
+        return (
+          (contentType === 'image' || contentType?.startsWith('image/')) &&
+          Boolean(attachment.url)
+        );
+      })
+      .slice(0, 4)
+      .map((attachment) => ({
+        url: attachment.url!,
+        contentType: attachment.content_type,
+      }));
+  }
+
   private async handleMessage(message: BotMessage): Promise<void> {
-    const { id, peerId, userOpenid, content } = message;
+    const { id, peerId, userOpenid, content, images } = message;
     if (message.scope === 'user') {
       const reply = await this.agentService.reply({
         scope: 'user',
         content,
         userOpenid,
         messageId: id,
+        ...(images.length > 0 ? { images } : {}),
       });
       await this.botService.sendPrivateMessage(peerId, {
         msg_type: 0,
@@ -210,6 +236,7 @@ export class BotEventService implements OnModuleDestroy {
       groupOpenid: peerId,
       messageId: id,
       userOpenid,
+      ...(images.length > 0 ? { images } : {}),
       sendTts: (text) =>
         this.botService.sendTTSMessage(peerId, {
           msg_type: 7,
