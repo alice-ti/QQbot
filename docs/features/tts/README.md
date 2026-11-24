@@ -10,7 +10,7 @@
 MINIMAX_API_KEY=your-minimax-api-key
 ```
 
-密钥通过 Bearer header 发送。非敏感的 MiniMax 地址、模型、音色和超时位于 `src/config/configuration.ts` 的 `tts` 配置中。切换音色时修改 `tts.voiceId`，然后重新构建并重启。没有密钥时应用仍可启动，调用语音功能返回明确的不可用提示，不影响 DeepSeek 文本对话。
+密钥通过 Bearer header 发送。非敏感的 MiniMax 地址、模型、默认音色和超时位于 `src/config/configuration.ts` 的 `tts` 配置中。应用会按需调用 MiniMax `POST /v1/get_voice` 获取当前账号可用音色，并缓存 1 小时。没有密钥时应用仍可启动，调用语音功能返回明确的不可用提示，不影响 DeepSeek 文本对话。
 
 ## 群聊语音
 
@@ -23,7 +23,7 @@ MINIMAX_API_KEY=your-minimax-api-key
 
 QQ 群媒体接口支持 MP3，平台负责下载与转存。MiniMax 链接有效期为 24 小时，生成后立即交给 QQ，不缓存链接，不落地音频文件。该流程不依赖本地编码程序或公开的音频静态资源地址。
 
-Agent 工具最多接受 500 个字符。同一轮语音及后续文字使用递增的 `msg_seq`。语音功能目前用于群聊，私聊保持文本对话。
+Agent 工具最多接受 500 个字符。调用 `text_to_speech` 时可以传入 `voice`，支持官方音色 ID、官方名称或自然描述，例如“男生老年音色”；服务端会在当前账号音色目录中匹配后再调用 MiniMax。同一轮语音及后续文字使用递增的 `msg_seq`。语音功能目前用于群聊，私聊保持文本对话。
 
 `/TTS` 缺少文本时返回用法；配置、生成或上传失败时返回文字提示。Agent 工具失败会作为工具结果交给模型处理，不报告虚假的发送成功。
 

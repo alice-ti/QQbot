@@ -243,8 +243,12 @@ export class BotService implements OnModuleInit {
   async sendTTSMessage(
     groupOpenid: string,
     message: BaseMessage,
+    voiceId?: string,
   ): Promise<void> {
-    const audioUrl = await this.ttsService.createAudioUrl(message.content);
+    const audioUrl = await this.ttsService.createAudioUrl(
+      message.content,
+      voiceId,
+    );
     const fileInfo = await this.uploadVoice(groupOpenid, audioUrl);
     await this.sendMessage(groupOpenid, {
       msg_type: 7,

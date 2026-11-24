@@ -23,7 +23,7 @@ export type AgentRequest = AgentSession & {
   content: string;
   messageId: string;
   images?: ImageInput[];
-  sendTts?: (text: string) => Promise<void>;
+  sendTts?: (text: string, voiceId?: string) => Promise<void>;
 };
 
 @Injectable()

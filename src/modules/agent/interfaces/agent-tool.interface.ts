@@ -19,7 +19,7 @@ export interface AgentToolContext {
   groupOpenid?: string;
   messageId: string;
   userOpenid?: string;
-  sendTts?: (text: string) => Promise<void>;
+  sendTts?: (text: string, voiceId?: string) => Promise<void>;
 }
 
 export interface AgentToolResult {

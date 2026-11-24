@@ -28,7 +28,7 @@ Agent 工具采用注册表模式。每个工具提供名称、说明、JSON Sch
 当前工具：
 
 - `music_search`：复用 `MusicService` 搜索 QQ 音乐或网易云音乐。
-- `text_to_speech`：调用 MiniMax 生成 MP3，交给 QQ 转存后发送到当前群，最多接受 500 个字符。
+- `text_to_speech`：调用 MiniMax 生成 MP3，交给 QQ 转存后发送到当前群，最多接受 500 个字符；支持按官方音色名称、ID 或自然描述选择音色。
 - `web_search`：按 `src/config/configuration.ts` 中的 Provider 顺序搜索互联网，Tavily 失败时回退 DeepSeek Search。
 
 工具执行失败会作为工具结果交给模型处理。暂不开放任意 shell、文件系统、URL 抓取或代码执行能力；如果后续增加这类工具，必须补充白名单、超时、大小限制和权限确认。

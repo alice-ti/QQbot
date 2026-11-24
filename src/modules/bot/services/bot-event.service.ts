@@ -262,13 +262,17 @@ export class BotEventService implements OnModuleDestroy {
       messageId: id,
       userOpenid,
       ...(images.length > 0 ? { images } : {}),
-      sendTts: (text) =>
-        this.botService.sendTTSMessage(peerId, {
-          msg_type: 7,
-          content: text,
-          msg_id: id,
-          msg_seq: ++messageSequence,
-        }),
+      sendTts: (text, voiceId) =>
+        this.botService.sendTTSMessage(
+          peerId,
+          {
+            msg_type: 7,
+            content: text,
+            msg_id: id,
+            msg_seq: ++messageSequence,
+          },
+          voiceId,
+        ),
     });
     await this.botService.sendMessage(peerId, {
       msg_type: MsgType.Markdown,

@@ -43,8 +43,8 @@ export class TtsService {
     }
   }
 
-  async createAudioUrl(text: string): Promise<string> {
-    const audio = await this.synthesize(text, 'url');
+  async createAudioUrl(text: string, voiceId?: string): Promise<string> {
+    const audio = await this.synthesize(text, 'url', voiceId);
     try {
       const url = new URL(audio);
       if (url.protocol === 'https:' && !url.username && !url.password) {
@@ -56,8 +56,8 @@ export class TtsService {
     throw new BadGatewayException('MiniMax 返回的音频地址无效');
   }
 
-  async textToSpeech(text: string): Promise<Buffer> {
-    const audio = await this.synthesize(text, 'hex');
+  async textToSpeech(text: string, voiceId?: string): Promise<Buffer> {
+    const audio = await this.synthesize(text, 'hex', voiceId);
     if (!/^(?:[0-9a-f]{2})+$/i.test(audio)) {
       throw new BadGatewayException('MiniMax 返回的音频数据无效');
     }
@@ -67,6 +67,7 @@ export class TtsService {
   private async synthesize(
     text: string,
     outputFormat: 'url' | 'hex',
+    voiceId?: string,
   ): Promise<string> {
     if (
       typeof text !== 'string' ||
@@ -90,7 +91,7 @@ export class TtsService {
             stream: false,
             output_format: outputFormat,
             voice_setting: {
-              voice_id: this.voiceId,
+              voice_id: voiceId?.trim() || this.voiceId,
               speed: 1,
               vol: 1,
               pitch: 0,

@@ -57,6 +57,24 @@ describe('TtsService', () => {
     );
   });
 
+  it('uses a resolved voice ID for a single synthesis request', async () => {
+    await expect(
+      createService().createAudioUrl(
+        'hello',
+        'Chinese (Mandarin)_Humorous_Elder',
+      ),
+    ).resolves.toBe('https://audio.example.com/speech.mp3');
+    expect(post).toHaveBeenCalledWith(
+      'https://api.minimax.cn/v1/t2a_v2',
+      expect.objectContaining({
+        voice_setting: expect.objectContaining({
+          voice_id: 'Chinese (Mandarin)_Humorous_Elder',
+        }),
+      }),
+      expect.anything(),
+    );
+  });
+
   it('decodes hex MP3 data for the download endpoint', async () => {
     response = {
       base_resp: { status_code: 0 },

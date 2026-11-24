@@ -5,9 +5,11 @@ import type {
   AgentToolResult,
 } from '../interfaces/index.js';
 import { AgentToolRegistryService } from '../agent-tool-registry.service.js';
+import { TtsVoiceCatalogService } from '../../tts/tts-voice-catalog.service.js';
 
 interface TtsArgs {
   text?: string;
+  voice?: string;
 }
 
 @Injectable()
@@ -22,13 +24,21 @@ export class TtsTool implements AgentTool, OnModuleInit {
           type: 'string' as const,
           description: '要朗读的文本，建议不超过 500 个字符',
         },
+        voice: {
+          type: 'string' as const,
+          description:
+            '可选的 MiniMax 官方音色 ID、名称或自然描述，例如“男生老年音色”；服务端会从当前账号音色目录中匹配。',
+        },
       },
       required: ['text'],
       additionalProperties: false,
     },
   };
 
-  constructor(private readonly registry: AgentToolRegistryService) {}
+  constructor(
+    private readonly registry: AgentToolRegistryService,
+    private readonly voiceCatalog: TtsVoiceCatalogService,
+  ) {}
 
   onModuleInit(): void {
     this.registry.register(this);
@@ -38,7 +48,8 @@ export class TtsTool implements AgentTool, OnModuleInit {
     args: unknown,
     context: AgentToolContext,
   ): Promise<AgentToolResult> {
-    const text = (args as TtsArgs | undefined)?.text?.trim();
+    const input = (args as TtsArgs | undefined) ?? {};
+    const text = input.text?.trim();
     if (!text) {
       return { content: '缺少要转换的文本。' };
     }
@@ -49,7 +60,21 @@ export class TtsTool implements AgentTool, OnModuleInit {
       return { content: '当前消息上下文不支持发送语音。' };
     }
 
-    await context.sendTts(text);
-    return { content: '语音已经发送到当前 QQ 群。' };
+    let voiceId: string | undefined;
+    let voiceName = '默认音色';
+    if (input.voice?.trim()) {
+      const voice = await this.voiceCatalog.resolveVoice(input.voice);
+      if (!voice) {
+        return {
+          content:
+            '未找到匹配的 MiniMax 音色。请使用官方音色名称、voice ID，或更具体地描述想要的音色。',
+        };
+      }
+      voiceId = voice.voiceId;
+      voiceName = voice.name ?? voice.voiceId;
+    }
+
+    await context.sendTts(text, voiceId);
+    return { content: `语音已使用${voiceName}发送到当前 QQ 群。` };
   }
 }

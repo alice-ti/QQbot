@@ -35,6 +35,7 @@ export default () => ({
     model: 'speech-2.8-turbo',
     voiceId: 'female-shaonv',
     timeoutMs: 30_000,
+    voiceCatalogTtlMs: 60 * 60 * 1_000,
   },
   search: {
     enabled: true,
