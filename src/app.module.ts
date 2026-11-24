@@ -10,6 +10,7 @@ import { BotModule } from './modules/bot/bot.module.js';
 import { TtsModule } from './modules/tts/tts.module.js';
 import { MusicModule } from './modules/music/music.module.js';
 import { WebhookModule } from './modules/webhook/webhook.module.js';
+import configuration from './config/configuration.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -21,6 +22,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
     }),
     ConfigModule.forRoot({
       isGlobal: true,
+      load: [configuration],
     }),
     BotModule,
     TtsModule,

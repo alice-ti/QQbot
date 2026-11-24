@@ -5,8 +5,11 @@ import { GroupConversationService } from './group-conversation.service.js';
 describe('GroupConversationService', () => {
   afterEach(() => jest.restoreAllMocks());
 
+  const config = (groupFollowUpMs = 120_000, maxActiveMembers = 1_000) =>
+    new ConfigService({ qq: { groupFollowUpMs, maxActiveMembers } });
+
   it('only accepts follow-ups from the awakened member in the same group', () => {
-    const service = new GroupConversationService(new ConfigService());
+    const service = new GroupConversationService(config());
 
     expect(service.accept('group-1', 'user-1', false)).toBe(false);
     expect(service.accept('group-1', 'user-1', true)).toBe(true);
@@ -17,7 +20,7 @@ describe('GroupConversationService', () => {
 
   it('extends the idle window on accepted messages and expires at the boundary', () => {
     const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
-    const service = new GroupConversationService(new ConfigService());
+    const service = new GroupConversationService(config());
 
     service.accept('group-1', 'user-1', true);
     now.mockReturnValue(120_999);
@@ -28,22 +31,20 @@ describe('GroupConversationService', () => {
   });
 
   it('allows disabling follow-ups without disabling mentions', () => {
-    const service = new GroupConversationService(
-      new ConfigService({ QQ_GROUP_FOLLOW_UP_MS: '0' }),
-    );
+    const service = new GroupConversationService(config(0));
     expect(service.accept('group-1', 'user-1', true)).toBe(true);
     expect(service.accept('group-1', 'user-1', false)).toBe(false);
   });
 
   it('does not awaken an entire group when the author is missing', () => {
-    const service = new GroupConversationService(new ConfigService());
+    const service = new GroupConversationService(config());
     expect(service.accept('group-1', undefined, true)).toBe(true);
     expect(service.accept('group-1', undefined, false)).toBe(false);
     expect(service.accept('group-1', 'user-1', false)).toBe(false);
   });
 
   it('evicts the least recently active member when its limit is reached', () => {
-    const service = new GroupConversationService(new ConfigService());
+    const service = new GroupConversationService(config());
     for (let i = 0; i < 1000; i += 1) {
       service.accept('group-1', `user-${i}`, true);
     }
@@ -59,9 +60,9 @@ describe('GroupConversationService', () => {
       expect(
         () =>
           new GroupConversationService(
-            new ConfigService({ QQ_GROUP_FOLLOW_UP_MS: value }),
+            new ConfigService({ qq: { groupFollowUpMs: value } }),
           ),
-      ).toThrow('QQ_GROUP_FOLLOW_UP_MS');
+      ).toThrow('qq.groupFollowUpMs');
     },
   );
 });

@@ -16,9 +16,7 @@ QQ Webhook 接收文本对话，回调地址继续使用 `POST /api/bot/webhook`
 
 ## 续聊配置
 
-```dotenv
-QQ_GROUP_FOLLOW_UP_MS=120000
-```
+默认窗口位于 `src/config/configuration.ts` 的 `qq.groupFollowUpMs`，修改后重新构建并重启服务。
 
 - 单位为毫秒，默认 `120000`（2 分钟）；`0` 关闭免 @ 续聊，群 @ 与私聊仍可使用。
 - 必须为非负安全整数，非法配置会在启动时明确报错。

@@ -27,21 +27,19 @@ export class TtsService {
     configService: ConfigService,
     private readonly httpService: HttpService,
   ) {
-    this.apiKey = configService.get<string>('MINIMAX_API_KEY')?.trim() ?? '';
-    this.baseUrl = (
-      configService.get<string>('MINIMAX_BASE_URL')?.trim() ||
-      'https://api.minimax.cn'
-    ).replace(/\/$/, '');
-    this.model =
-      configService.get<string>('MINIMAX_TTS_MODEL')?.trim() ||
-      'speech-2.8-turbo';
-    this.voiceId =
-      configService.get<string>('MINIMAX_VOICE_ID')?.trim() || 'female-shaonv';
-    this.timeoutMs = Number(
-      configService.get<string>('MINIMAX_TIMEOUT_MS') ?? 30_000,
+    this.apiKey = configService.get<string>('tts.apiKey')?.trim() ?? '';
+    this.baseUrl = (configService.get<string>('tts.baseUrl') ?? '').replace(
+      /\/$/,
+      '',
     );
+    this.model = configService.get<string>('tts.model') ?? '';
+    this.voiceId = configService.get<string>('tts.voiceId') ?? '';
+    this.timeoutMs = configService.get<number>('tts.timeoutMs') ?? 0;
     if (!Number.isSafeInteger(this.timeoutMs) || this.timeoutMs <= 0) {
-      throw new Error('MINIMAX_TIMEOUT_MS must be a positive integer');
+      throw new Error('tts.timeoutMs must be a positive integer');
+    }
+    if (!this.baseUrl || !this.model || !this.voiceId) {
+      throw new Error('tts.baseUrl, tts.model and tts.voiceId are required');
     }
   }
 

@@ -10,12 +10,9 @@ QQ 群聊和私聊事件中的图片附件。`BotEventService` 提取 `attachmen
 
 ```dotenv
 DEEPSEEK_API_KEY=your-api-key
-DEEPSEEK_BASE_URL=https://api.deepseek.com
-DEEPSEEK_MODEL=deepseek-flash
-DEEPSEEK_TIMEOUT_MS=30000
 ```
 
-不新增图片专用密钥或模型变量。图片地址只在当前消息处理期间使用，不写入会话历史；单条消息最多处理 4 张图片。
+不新增图片专用密钥或模型变量。非敏感的 DeepSeek 地址、模型和超时位于 `src/config/configuration.ts` 的 `deepseek` 配置中。图片地址只在当前消息处理期间使用，不写入会话历史；单条消息最多处理 4 张图片。
 
 ## 安全与失败行为
 

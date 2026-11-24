@@ -8,13 +8,9 @@
 
 ```dotenv
 MINIMAX_API_KEY=your-minimax-api-key
-MINIMAX_BASE_URL=https://api.minimax.cn
-MINIMAX_TTS_MODEL=speech-2.8-turbo
-MINIMAX_VOICE_ID=female-shaonv
-MINIMAX_TIMEOUT_MS=30000
 ```
 
-密钥通过 Bearer header 发送。模型和音色可更换为账户支持的版本及已授权的音色；超时单位为毫秒，必须为正整数。没有密钥时应用仍可启动，调用语音功能返回明确的不可用提示，不影响 DeepSeek 文本对话。
+密钥通过 Bearer header 发送。非敏感的 MiniMax 地址、模型、音色和超时位于 `src/config/configuration.ts` 的 `tts` 配置中。切换音色时修改 `tts.voiceId`，然后重新构建并重启。没有密钥时应用仍可启动，调用语音功能返回明确的不可用提示，不影响 DeepSeek 文本对话。
 
 ## 群聊语音
 

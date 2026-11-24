@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import { ConfigService } from '@nestjs/config';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +19,10 @@ async function bootstrap() {
 
   app.setGlobalPrefix('api'); // 配置全局前缀
   app.enableShutdownHooks();
-  await app.listen(process.env.PORT ?? 3000, process.env.HOST ?? '0.0.0.0');
+  const configService = app.get(ConfigService);
+  await app.listen(
+    configService.get<number>('app.port') ?? 3000,
+    configService.get<string>('app.host') ?? '0.0.0.0',
+  );
 }
 bootstrap();

@@ -11,12 +11,11 @@
 
 ```dotenv
 DEEPSEEK_API_KEY=your-api-key
-DEEPSEEK_BASE_URL=https://api.deepseek.com
-DEEPSEEK_MODEL=deepseek-flash
-DEEPSEEK_TIMEOUT_MS=30000
 ```
 
 `DEEPSEEK_API_KEY` 未配置时，机器人会返回暂时不可用提示，不会阻止 Nest 应用启动。
+
+非敏感的 DeepSeek 地址、模型和超时位于 `src/config/configuration.ts` 的 `deepseek` 配置中。
 
 ## 工具
 
@@ -26,6 +25,7 @@ Agent 工具采用注册表模式。每个工具提供名称、说明、JSON Sch
 
 - `music_search`：复用 `MusicService` 搜索 QQ 音乐或网易云音乐。
 - `text_to_speech`：调用 MiniMax 生成 MP3，交给 QQ 转存后发送到当前群，最多接受 500 个字符。
+- `web_search`：按 `src/config/configuration.ts` 中的 Provider 顺序搜索互联网，Tavily 失败时回退 DeepSeek Search。
 
 工具执行失败会作为工具结果交给模型处理。暂不开放任意 shell、文件系统、URL 抓取或代码执行能力；如果后续增加这类工具，必须补充白名单、超时、大小限制和权限确认。
 
@@ -41,4 +41,4 @@ QQ Webhook 在验签并接受事件后返回 HTTP `200` 和 `{ "op": 12 }`。`Bo
 
 ## 图片消息
 
-QQ 消息中的 `attachments` 图片会先交给独立的图片理解 provider，再把图片描述作为不可信参考文本交给现有 Agent。图片理解与文本 Agent 共用 `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL` 和 `DEEPSEEK_TIMEOUT_MS` 配置，默认模型为 `deepseek-flash`。图片 URL 只在处理当前消息时使用，不会写入会话记忆。每条消息最多处理 4 张 HTTPS 图片。
+QQ 消息中的 `attachments` 图片会先交给独立的图片理解 provider，再把图片描述作为不可信参考文本交给现有 Agent。图片理解与文本 Agent 共用 `DEEPSEEK_API_KEY`；非敏感地址、模型和超时位于 `src/config/configuration.ts`，默认模型为 `deepseek-flash`。图片 URL 只在处理当前消息时使用，不会写入会话记忆。每条消息最多处理 4 张 HTTPS 图片。

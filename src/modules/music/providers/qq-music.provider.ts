@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
 import {
@@ -9,15 +8,9 @@ import {
 
 @Injectable()
 export class QQMusicProvider implements MusicProvider {
-  private readonly apiKey: string;
   private readonly baseUrl = 'https://u.y.qq.com/cgi-bin/musicu.fcg';
 
-  constructor(
-    private readonly configService: ConfigService,
-    private readonly httpService: HttpService,
-  ) {
-    this.apiKey = this.configService.get<string>('QQ_MUSIC_API_KEY');
-  }
+  constructor(private readonly httpService: HttpService) {}
 
   async search(keyword: string): Promise<SongInfo[]> {
     try {

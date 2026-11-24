@@ -5,14 +5,14 @@ import { ConfigService } from '@nestjs/config';
 export class GroupConversationService {
   private readonly idleTimeoutMs: number;
   private readonly activeMembers = new Map<string, number>();
-  private readonly maxActiveMembers = 1000;
+  private readonly maxActiveMembers: number;
 
   constructor(configService: ConfigService) {
-    this.idleTimeoutMs = Number(
-      configService.get<string>('QQ_GROUP_FOLLOW_UP_MS') ?? 120_000,
-    );
+    this.idleTimeoutMs = configService.get<number>('qq.groupFollowUpMs') ?? 0;
+    this.maxActiveMembers =
+      configService.get<number>('qq.maxActiveMembers') ?? 1_000;
     if (!Number.isSafeInteger(this.idleTimeoutMs) || this.idleTimeoutMs < 0) {
-      throw new Error('QQ_GROUP_FOLLOW_UP_MS must be a non-negative integer');
+      throw new Error('qq.groupFollowUpMs must be a non-negative integer');
     }
   }
 

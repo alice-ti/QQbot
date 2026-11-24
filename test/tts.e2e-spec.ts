@@ -23,7 +23,14 @@ describe('MiniMax TTS (e2e)', () => {
     const module = await Test.createTestingModule({ imports: [TtsModule] })
       .overrideProvider(ConfigService)
       .useValue({
-        get: (key: string) => ({ MINIMAX_API_KEY: 'test-minimax-key' })[key],
+        get: (key: string) =>
+          ({
+            'tts.apiKey': 'test-minimax-key',
+            'tts.baseUrl': 'https://api.minimax.cn',
+            'tts.model': 'speech-2.8-turbo',
+            'tts.voiceId': 'female-shaonv',
+            'tts.timeoutMs': 30_000,
+          })[key],
       })
       .overrideProvider(HttpService)
       .useValue({

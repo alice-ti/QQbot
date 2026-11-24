@@ -1,13 +1,21 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import type { AgentMessage } from '../interfaces/agent-message.interface.js';
 
 @Injectable()
 export class ConversationMemoryService {
   private readonly sessions = new Map<string, AgentMessage[]>();
   private readonly lastAccess = new Map<string, number>();
-  private readonly maxMessages = 20;
-  private readonly maxSessions = 1000;
-  private readonly idleTimeoutMs = 30 * 60 * 1000;
+  private readonly maxMessages: number;
+  private readonly maxSessions: number;
+  private readonly idleTimeoutMs: number;
+
+  constructor(configService: ConfigService) {
+    this.maxMessages = configService.get<number>('memory.maxMessages') ?? 20;
+    this.maxSessions = configService.get<number>('memory.maxSessions') ?? 1_000;
+    this.idleTimeoutMs =
+      configService.get<number>('memory.idleTimeoutMs') ?? 30 * 60 * 1_000;
+  }
 
   get(sessionKey: string): AgentMessage[] {
     this.removeExpired();

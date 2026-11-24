@@ -39,18 +39,13 @@ export class DeepSeekVisionProvider implements ImageUnderstandingProvider {
     private readonly configService: ConfigService,
   ) {
     this.baseUrl = (
-      this.configService.get<string>('DEEPSEEK_BASE_URL') ??
-      'https://api.deepseek.com'
+      this.configService.get<string>('deepseek.baseUrl') ?? ''
     ).replace(/\/$/, '');
-    this.model =
-      this.configService.get<string>('DEEPSEEK_MODEL')?.trim() ||
-      'deepseek-flash';
-    this.apiKey = this.configService.get<string>('DEEPSEEK_API_KEY');
-    this.timeoutMs = Number(
-      this.configService.get<string>('DEEPSEEK_TIMEOUT_MS') ?? 30_000,
-    );
+    this.model = this.configService.get<string>('deepseek.model')?.trim() || '';
+    this.apiKey = this.configService.get<string>('deepseek.apiKey');
+    this.timeoutMs = this.configService.get<number>('deepseek.timeoutMs') ?? 0;
     if (!Number.isSafeInteger(this.timeoutMs) || this.timeoutMs <= 0) {
-      throw new Error('DEEPSEEK_TIMEOUT_MS must be a positive integer');
+      throw new Error('deepseek.timeoutMs must be a positive integer');
     }
   }
 

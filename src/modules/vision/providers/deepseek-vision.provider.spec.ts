@@ -19,10 +19,10 @@ describe('DeepSeekVisionProvider', () => {
         },
       } as never,
       new ConfigService({
-        DEEPSEEK_API_KEY: 'test-key',
-        DEEPSEEK_BASE_URL: 'https://api.example.com',
-        DEEPSEEK_MODEL: 'deepseek-flash',
-        DEEPSEEK_TIMEOUT_MS: '12000',
+        'deepseek.apiKey': 'test-key',
+        'deepseek.baseUrl': 'https://api.example.com',
+        'deepseek.model': 'deepseek-flash',
+        'deepseek.timeoutMs': 12000,
       }),
     );
 
@@ -73,7 +73,12 @@ describe('DeepSeekVisionProvider', () => {
   it('rejects non-HTTPS image URLs before making an external request', async () => {
     const provider = new DeepSeekVisionProvider(
       { post: () => of({ data: {} }) } as never,
-      new ConfigService({ DEEPSEEK_API_KEY: 'test-key' }),
+      new ConfigService({
+        'deepseek.apiKey': 'test-key',
+        'deepseek.baseUrl': 'https://api.deepseek.com',
+        'deepseek.model': 'deepseek-flash',
+        'deepseek.timeoutMs': 30_000,
+      }),
     );
 
     await expect(

@@ -12,3 +12,5 @@
 - [`vision/`](./vision/)：QQ 图片附件理解和视觉模型 provider。
 
 新增业务模块时，同时创建对应的 feature 子目录和入口 README；业务细节再按主题拆分为独立 Markdown 文件。
+
+- [`search/`](./search/)：Agent 联网搜索及 Provider 降级。

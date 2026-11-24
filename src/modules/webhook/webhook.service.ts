@@ -12,7 +12,7 @@ export class WebhookService {
   private readonly keyPair: nacl.SignKeyPair;
 
   constructor(private readonly configService: ConfigService) {
-    const botSecret = this.configService.get<string>('QQ_SECRET');
+    const botSecret = this.configService.get<string>('qq.secret');
     if (!botSecret) {
       throw new Error('QQ_SECRET is not configured');
     }

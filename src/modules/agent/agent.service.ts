@@ -27,7 +27,7 @@ export type AgentRequest = AgentSession & {
 @Injectable()
 export class AgentService {
   private readonly logger = new Logger(AgentService.name);
-  private readonly maxToolRounds = 4;
+  private readonly maxToolRounds: number;
   private readonly appId: string;
 
   constructor(
@@ -39,7 +39,9 @@ export class AgentService {
     @Inject('IMAGE_UNDERSTANDING_PROVIDER')
     private readonly imageUnderstanding?: ImageUnderstandingProvider,
   ) {
-    this.appId = this.configService.get<string>('QQ_APPID') ?? 'default';
+    this.appId = this.configService.get<string>('qq.appId') ?? 'default';
+    this.maxToolRounds =
+      this.configService.get<number>('agent.maxToolRounds') ?? 4;
   }
 
   async reply(request: AgentRequest): Promise<string> {

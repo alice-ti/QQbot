@@ -39,8 +39,8 @@ export class BotService implements OnModuleInit {
     private readonly httpService: HttpService,
   ) {
     this.botConfig = {
-      appId: this.configService.get<string>('QQ_APPID'),
-      clientSecret: this.configService.get<string>('QQ_SECRET'),
+      appId: this.configService.get<string>('qq.appId'),
+      clientSecret: this.configService.get<string>('qq.secret'),
     };
   }
 
@@ -60,7 +60,7 @@ export class BotService implements OnModuleInit {
             appId: this.botConfig.appId,
             clientSecret: this.botConfig.clientSecret,
           },
-          { timeout: 15_000 },
+          { timeout: this.configService.get<number>('qq.apiTimeoutMs') },
         ),
       );
 
@@ -107,7 +107,7 @@ export class BotService implements OnModuleInit {
           `https://api.sgroup.qq.com/v2/${scope}/${encodeURIComponent(peerId)}/messages`,
           content,
           {
-            timeout: 15_000,
+            timeout: this.configService.get<number>('qq.apiTimeoutMs'),
             headers: {
               Authorization: `QQBot ${this.accessToken}`,
             },
@@ -271,7 +271,7 @@ export class BotService implements OnModuleInit {
           { file_type: 3, url: audioUrl, srv_send_msg: false },
           {
             headers: { Authorization: 'QQBot ' + this.accessToken },
-            timeout: 30_000,
+            timeout: this.configService.get<number>('qq.uploadTimeoutMs'),
           },
         ),
       );

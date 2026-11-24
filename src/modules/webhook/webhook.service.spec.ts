@@ -10,7 +10,7 @@ import { WebhookService } from './webhook.service.js';
 
 describe('WebhookService', () => {
   const service = new WebhookService(
-    new ConfigService({ QQ_SECRET: QQ_TEST_SECRET }),
+    new ConfigService({ qq: { secret: QQ_TEST_SECRET } }),
   );
   const body = '{ "op": 0, "t": "GROUP_AT_MESSAGE_CREATE", "d": {} }';
 
@@ -62,7 +62,7 @@ describe('WebhookService', () => {
 
   it('requires QQ_SECRET instead of using a hardcoded fallback', () => {
     expect(
-      () => new WebhookService(new ConfigService({ QQ_SECRET: '' })),
+      () => new WebhookService(new ConfigService({ qq: { secret: '' } })),
     ).toThrow('QQ_SECRET is not configured');
   });
 });

@@ -14,11 +14,11 @@ describe('TtsService', () => {
   const createService = (key = 'test-minimax-key') =>
     new TtsService(
       new ConfigService({
-        MINIMAX_API_KEY: key,
-        MINIMAX_BASE_URL: 'https://api.minimax.cn/',
-        MINIMAX_TTS_MODEL: 'speech-2.8-turbo',
-        MINIMAX_VOICE_ID: 'female-shaonv',
-        MINIMAX_TIMEOUT_MS: '30000',
+        'tts.apiKey': key,
+        'tts.baseUrl': 'https://api.minimax.cn/',
+        'tts.model': 'speech-2.8-turbo',
+        'tts.voiceId': 'female-shaonv',
+        'tts.timeoutMs': 30000,
       }),
       { post } as never,
     );

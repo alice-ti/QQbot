@@ -1,6 +1,7 @@
 import { AgentService } from './agent.service.js';
 import { AgentToolRegistryService } from './agent-tool-registry.service.js';
 import { ConversationMemoryService } from './memory/conversation-memory.service.js';
+import { ConfigService } from '@nestjs/config';
 import type {
   AgentCompletion,
   AgentMessage,
@@ -9,6 +10,16 @@ import type {
 } from './interfaces/index.js';
 
 describe('AgentService', () => {
+  const config = new ConfigService({
+    qq: { appId: 'test-app' },
+    agent: { maxToolRounds: 4 },
+    memory: {
+      maxMessages: 20,
+      maxSessions: 1000,
+      idleTimeoutMs: 30 * 60 * 1000,
+    },
+  });
+
   it('executes a registered tool and keeps the final answer in session memory', async () => {
     const completions: AgentCompletion[] = [
       {
@@ -38,7 +49,7 @@ describe('AgentService', () => {
     const provider: AgentProvider = {
       complete: async () => completions[completionIndex++],
     };
-    const memory = new ConversationMemoryService();
+    const memory = new ConversationMemoryService(config);
     const registry = new AgentToolRegistryService();
     let executedArgs: unknown;
     const tool: AgentTool = {
@@ -53,13 +64,7 @@ describe('AgentService', () => {
       },
     };
     registry.register(tool);
-    const config = { get: () => 'test-app' };
-    const service = new AgentService(
-      provider,
-      memory,
-      registry,
-      config as never,
-    );
+    const service = new AgentService(provider, memory, registry, config);
 
     await expect(
       service.reply({
@@ -87,9 +92,9 @@ describe('AgentService', () => {
     };
     const service = new AgentService(
       provider,
-      new ConversationMemoryService(),
+      new ConversationMemoryService(config),
       new AgentToolRegistryService(),
-      { get: () => 'test-app' } as never,
+      config,
     );
     const message = {
       scope: 'group-member' as const,
@@ -168,9 +173,9 @@ describe('AgentService', () => {
     };
     const service = new AgentService(
       provider,
-      new ConversationMemoryService(),
+      new ConversationMemoryService(config),
       new AgentToolRegistryService(),
-      { get: () => 'test-app' } as never,
+      config,
       imageUnderstanding,
     );
 

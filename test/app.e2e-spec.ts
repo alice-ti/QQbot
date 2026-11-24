@@ -16,7 +16,28 @@ describe('AppController (e2e)', () => {
       .overrideProvider(ConfigService)
       .useValue({
         get: (key: string) =>
-          ({ QQ_SECRET: QQ_TEST_SECRET, QQ_APPID: 'test-app' })[key],
+          ({
+            'qq.secret': QQ_TEST_SECRET,
+            'qq.appId': 'test-app',
+            'qq.groupFollowUpMs': 120_000,
+            'qq.maxActiveMembers': 1_000,
+            'qq.apiTimeoutMs': 15_000,
+            'qq.uploadTimeoutMs': 30_000,
+            'deepseek.baseUrl': 'https://api.deepseek.com',
+            'deepseek.model': 'deepseek-flash',
+            'deepseek.timeoutMs': 30_000,
+            'tts.baseUrl': 'https://api.minimax.cn',
+            'tts.model': 'speech-2.8-turbo',
+            'tts.voiceId': 'female-shaonv',
+            'tts.timeoutMs': 30_000,
+            'search.enabled': false,
+            'search.provider': 'tavily',
+            'search.fallbackProvider': 'deepseek',
+            'search.tavily.baseUrl': 'https://api.tavily.com',
+            'search.tavily.timeoutMs': 8_000,
+            'search.deepseek.baseUrl': 'https://api.deepseek.com',
+            'search.deepseek.timeoutMs': 8_000,
+          })[key],
       })
       .overrideProvider(BotService)
       .useValue({})

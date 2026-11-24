@@ -22,7 +22,18 @@ describe('BotService', () => {
           },
         },
         { provide: MusicService, useValue: {} },
-        { provide: ConfigService, useValue: { get: () => undefined } },
+        {
+          provide: ConfigService,
+          useValue: {
+            get: (key: string) =>
+              ({
+                'qq.appId': 'test-app',
+                'qq.secret': 'test-secret',
+                'qq.apiTimeoutMs': 15_000,
+                'qq.uploadTimeoutMs': 30_000,
+              })[key],
+          },
+        },
         {
           provide: HttpService,
           useValue: {
