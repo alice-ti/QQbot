@@ -47,4 +47,4 @@ QQ Webhook 在验签并接受事件后返回 HTTP `200` 和 `{ "op": 12 }`。`Bo
 
 ## 图片消息
 
-QQ 消息中的 `attachments` 图片会先交给独立的图片理解 provider，再把图片描述作为不可信参考文本交给现有 Agent。图片理解与文本 Agent 共用 `DEEPSEEK_API_KEY`；非敏感地址、模型和超时位于 `src/config/configuration.ts`，默认模型为 `deepseek-flash`。图片 URL 只在处理当前消息时使用，不会写入会话记忆。每条消息最多处理 4 张 HTTPS 图片。
+QQ 消息中的 `attachments` 图片会先交给独立的图片理解 provider，再把图片描述作为不可信参考文本交给现有 Agent。图片理解与文本 Agent 共用 `DEEPSEEK_API_KEY`；非敏感地址、模型和超时位于 `src/config/configuration.ts`，默认模型为 `deepseek-flash`。图片 URL 只在处理当前消息时使用，不会写入会话记忆。图片理解暂时失败时，如果消息包含文字，Agent 会继续处理文字并明确忽略不可用的图片参考。每条消息最多处理 4 张 HTTPS 图片。

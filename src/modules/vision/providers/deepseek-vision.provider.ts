@@ -122,11 +122,54 @@ export class DeepSeekVisionProvider implements ImageUnderstandingProvider {
         );
       }
       return contentText;
-    } catch {
-      // Axios 错误可能携带鉴权信息、请求正文和临时图片 URL。
-      this.logger.error('DeepSeek vision request failed');
+    } catch (error: unknown) {
+      // 只记录状态和服务商返回的短错误信息，不记录请求正文、密钥或临时图片 URL。
+      this.logger.error(
+        `DeepSeek vision request failed: ${JSON.stringify(
+          this.getSafeErrorDetails(error),
+        )}`,
+      );
       throw new Error('Image understanding request failed');
     }
+  }
+
+  private getSafeErrorDetails(error: unknown): Record<string, unknown> {
+    if (!(error instanceof Error)) {
+      return { message: 'unknown error' };
+    }
+
+    const candidate = error as Error & {
+      code?: unknown;
+      response?: {
+        status?: unknown;
+        headers?: Record<string, unknown>;
+        data?: unknown;
+      };
+    };
+    const responseData = candidate.response?.data;
+    const providerMessage =
+      typeof responseData === 'object' && responseData !== null
+        ? ((
+            responseData as { error?: { message?: unknown }; message?: unknown }
+          ).error?.message ?? (responseData as { message?: unknown }).message)
+        : undefined;
+    const requestId = candidate.response?.headers
+      ? Object.entries(candidate.response.headers).find(
+          ([key]) => key.toLowerCase() === 'x-request-id',
+        )?.[1]
+      : undefined;
+
+    return {
+      message: error.message,
+      ...(typeof candidate.code === 'string' ? { code: candidate.code } : {}),
+      ...(typeof candidate.response?.status === 'number'
+        ? { status: candidate.response.status }
+        : {}),
+      ...(typeof providerMessage === 'string'
+        ? { providerMessage: providerMessage.slice(0, 500) }
+        : {}),
+      ...(typeof requestId === 'string' ? { requestId } : {}),
+    };
   }
 
   private validateImageUrl(value: string): string {
