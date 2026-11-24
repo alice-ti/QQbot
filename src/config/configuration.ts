@@ -1,6 +1,6 @@
 export default () => ({
   app: {
-    port: 3000,
+    port: 4322,
     host: '0.0.0.0',
   },
   qq: {
