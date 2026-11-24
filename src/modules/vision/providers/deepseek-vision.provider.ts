@@ -24,6 +24,11 @@ interface DeepSeekVisionResponse {
   choices?: Array<{
     message?: VisionResponseMessage;
   }>;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+  };
 }
 
 @Injectable()
@@ -105,6 +110,16 @@ export class DeepSeekVisionProvider implements ImageUnderstandingProvider {
       const contentText = this.getTextContent(message?.content);
       if (!contentText) {
         throw new Error('DeepSeek vision returned an empty response');
+      }
+      if (response.data?.usage) {
+        this.logger.log(
+          JSON.stringify({
+            event: 'vision.completion.usage',
+            promptTokens: response.data.usage.prompt_tokens ?? null,
+            completionTokens: response.data.usage.completion_tokens ?? null,
+            totalTokens: response.data.usage.total_tokens ?? null,
+          }),
+        );
       }
       return contentText;
     } catch {

@@ -13,9 +13,13 @@ export default () => ({
   },
   agent: {
     maxToolRounds: 4,
+    contextTokenBudget: 8_000,
+    outputTokenLimit: 2_048,
+    summaryTokenLimit: 1_000,
+    summaryTriggerRatio: 0.8,
   },
   memory: {
-    maxMessages: 20,
+    maxMessages: 200,
     maxSessions: 1_000,
     idleTimeoutMs: 30 * 60 * 1_000,
   },

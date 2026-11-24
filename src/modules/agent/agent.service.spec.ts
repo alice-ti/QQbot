@@ -2,6 +2,9 @@ import { AgentService } from './agent.service.js';
 import { AgentToolRegistryService } from './agent-tool-registry.service.js';
 import { ConversationMemoryService } from './memory/conversation-memory.service.js';
 import { ConfigService } from '@nestjs/config';
+import { ConversationContextService } from './context/conversation-context.service.js';
+import { ConversationSummaryService } from './context/conversation-summary.service.js';
+import { AgentUsageLogger } from './context/agent-usage-logger.service.js';
 import type {
   AgentCompletion,
   AgentMessage,
@@ -19,6 +22,36 @@ describe('AgentService', () => {
       idleTimeoutMs: 30 * 60 * 1000,
     },
   });
+
+  const createService = (
+    provider: AgentProvider,
+    memory = new ConversationMemoryService(config),
+    registry = new AgentToolRegistryService(),
+    imageUnderstanding?: {
+      describe: (images: { url: string }[], prompt?: string) => Promise<string>;
+    },
+  ) => {
+    const usageLogger = new AgentUsageLogger();
+    const summaryService = new ConversationSummaryService(
+      provider,
+      config,
+      usageLogger,
+    );
+    const contextService = new ConversationContextService(
+      memory,
+      summaryService,
+      config,
+    );
+    return new AgentService(
+      provider,
+      memory,
+      registry,
+      config,
+      contextService,
+      usageLogger,
+      imageUnderstanding,
+    );
+  };
 
   it('executes a registered tool and keeps the final answer in session memory', async () => {
     const completions: AgentCompletion[] = [
@@ -64,7 +97,7 @@ describe('AgentService', () => {
       },
     };
     registry.register(tool);
-    const service = new AgentService(provider, memory, registry, config);
+    const service = createService(provider, memory, registry);
 
     await expect(
       service.reply({
@@ -76,10 +109,13 @@ describe('AgentService', () => {
 
     expect(executedArgs).toEqual({ value: 'hello' });
     expect(completionIndex).toBe(2);
-    expect(memory.get('qqbot:test-app:group:group-1')).toEqual([
-      { role: 'user', content: 'call the tool' },
-      { role: 'assistant', content: 'Tool execution complete' },
-    ]);
+    expect(memory.get('qqbot:test-app:group:group-1')).toEqual({
+      summary: undefined,
+      messages: [
+        { role: 'user', content: 'call the tool' },
+        { role: 'assistant', content: 'Tool execution complete' },
+      ],
+    });
   });
 
   it('keeps follow-up history and isolates group members, groups, and private chats', async () => {
@@ -90,12 +126,7 @@ describe('AgentService', () => {
         return { message: { role: 'assistant', content: 'reply' } };
       },
     };
-    const service = new AgentService(
-      provider,
-      new ConversationMemoryService(config),
-      new AgentToolRegistryService(),
-      config,
-    );
+    const service = createService(provider);
     const message = {
       scope: 'group-member' as const,
       groupOpenid: 'group-1',
@@ -171,11 +202,10 @@ describe('AgentService', () => {
         return 'The image contains a cat.';
       },
     };
-    const service = new AgentService(
+    const service = createService(
       provider,
       new ConversationMemoryService(config),
       new AgentToolRegistryService(),
-      config,
       imageUnderstanding,
     );
 

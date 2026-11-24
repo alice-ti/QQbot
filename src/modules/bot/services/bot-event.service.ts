@@ -205,6 +205,30 @@ export class BotEventService implements OnModuleDestroy {
 
   private async handleMessage(message: BotMessage): Promise<void> {
     const { id, peerId, userOpenid, content, images } = message;
+    const normalizedContent = content.trim().toUpperCase();
+    if (normalizedContent === '/NEW' || normalizedContent === '/CLEAR') {
+      this.agentService.clearSession(
+        peerId,
+        userOpenid,
+        message.scope === 'user' ? 'user' : 'group',
+      );
+      const resetReply = '已清空当前会话记忆，接下来会从新的对话开始。';
+      if (message.scope === 'user') {
+        await this.botService.sendPrivateMessage(peerId, {
+          msg_type: MsgType.Markdown,
+          markdown: { content: resetReply },
+          msg_id: id,
+        });
+      } else {
+        await this.botService.sendMessage(peerId, {
+          msg_type: MsgType.Markdown,
+          markdown: { content: resetReply },
+          msg_id: id,
+          msg_seq: 1,
+        });
+      }
+      return;
+    }
     if (message.scope === 'user') {
       const reply = await this.agentService.reply({
         scope: 'user',

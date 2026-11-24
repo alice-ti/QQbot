@@ -17,7 +17,20 @@ export interface AgentMessage {
   name?: string;
 }
 
+export interface AgentUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  promptCacheHitTokens?: number;
+  promptCacheMissTokens?: number;
+}
+
+export interface AgentCompletionOptions {
+  maxTokens?: number;
+}
+
 export interface AgentCompletion {
   message: AgentMessage;
   finishReason?: string;
+  usage?: AgentUsage;
 }

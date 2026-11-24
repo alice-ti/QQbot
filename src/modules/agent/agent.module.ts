@@ -11,6 +11,9 @@ import { DeepSeekProvider } from './providers/deepseek.provider.js';
 import { MusicSearchTool } from './tools/music-search.tool.js';
 import { TtsTool } from './tools/tts.tool.js';
 import { WebSearchTool } from './tools/web-search.tool.js';
+import { AgentUsageLogger } from './context/agent-usage-logger.service.js';
+import { ConversationContextService } from './context/conversation-context.service.js';
+import { ConversationSummaryService } from './context/conversation-summary.service.js';
 
 @Module({
   imports: [ConfigModule, HttpModule, MusicModule, VisionModule, SearchModule],
@@ -18,6 +21,9 @@ import { WebSearchTool } from './tools/web-search.tool.js';
     AgentService,
     AgentToolRegistryService,
     ConversationMemoryService,
+    AgentUsageLogger,
+    ConversationSummaryService,
+    ConversationContextService,
     DeepSeekProvider,
     {
       provide: 'AGENT_PROVIDER',

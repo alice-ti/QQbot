@@ -3,6 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { firstValueFrom } from 'rxjs';
 import type {
+  AgentCompletionOptions,
   AgentCompletion,
   AgentMessage,
 } from '../interfaces/agent-message.interface.js';
@@ -16,6 +17,13 @@ interface DeepSeekResponse {
     message?: AgentMessage;
     finish_reason?: string;
   }>;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+    prompt_cache_hit_tokens?: number;
+    prompt_cache_miss_tokens?: number;
+  };
 }
 
 @Injectable()
@@ -47,6 +55,7 @@ export class DeepSeekProvider implements AgentProvider {
   async complete(
     messages: AgentMessage[],
     tools: AgentToolDefinition[],
+    options?: AgentCompletionOptions,
   ): Promise<AgentCompletion> {
     if (!this.apiKey) {
       throw new Error('DEEPSEEK_API_KEY is not configured');
@@ -60,6 +69,7 @@ export class DeepSeekProvider implements AgentProvider {
             model: this.model,
             messages,
             temperature: 0.7,
+            ...(options?.maxTokens ? { max_tokens: options.maxTokens } : {}),
             ...(tools.length > 0
               ? {
                   tools: tools.map((tool) => ({
@@ -87,6 +97,16 @@ export class DeepSeekProvider implements AgentProvider {
       return {
         message: choice.message,
         finishReason: choice.finish_reason,
+        usage: response.data?.usage
+          ? {
+              promptTokens: response.data.usage.prompt_tokens,
+              completionTokens: response.data.usage.completion_tokens,
+              totalTokens: response.data.usage.total_tokens,
+              promptCacheHitTokens: response.data.usage.prompt_cache_hit_tokens,
+              promptCacheMissTokens:
+                response.data.usage.prompt_cache_miss_tokens,
+            }
+          : undefined,
       };
     } catch (error) {
       this.logger.error(

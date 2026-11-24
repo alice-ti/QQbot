@@ -2,6 +2,8 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ConversationMemoryService } from './memory/conversation-memory.service.js';
 import { AgentToolRegistryService } from './agent-tool-registry.service.js';
+import { ConversationContextService } from './context/conversation-context.service.js';
+import { AgentUsageLogger } from './context/agent-usage-logger.service.js';
 import type {
   AgentMessage,
   AgentProvider,
@@ -28,6 +30,7 @@ export type AgentRequest = AgentSession & {
 export class AgentService {
   private readonly logger = new Logger(AgentService.name);
   private readonly maxToolRounds: number;
+  private readonly outputTokenLimit: number;
   private readonly appId: string;
 
   constructor(
@@ -35,6 +38,8 @@ export class AgentService {
     private readonly memory: ConversationMemoryService,
     private readonly tools: AgentToolRegistryService,
     private readonly configService: ConfigService,
+    private readonly contextService: ConversationContextService,
+    private readonly usageLogger: AgentUsageLogger,
     @Optional()
     @Inject('IMAGE_UNDERSTANDING_PROVIDER')
     private readonly imageUnderstanding?: ImageUnderstandingProvider,
@@ -42,6 +47,14 @@ export class AgentService {
     this.appId = this.configService.get<string>('qq.appId') ?? 'default';
     this.maxToolRounds =
       this.configService.get<number>('agent.maxToolRounds') ?? 4;
+    this.outputTokenLimit =
+      this.configService.get<number>('agent.outputTokenLimit') ?? 2_048;
+    if (
+      !Number.isSafeInteger(this.outputTokenLimit) ||
+      this.outputTokenLimit <= 0
+    ) {
+      throw new Error('agent.outputTokenLimit must be a positive integer');
+    }
   }
 
   async reply(request: AgentRequest): Promise<string> {
@@ -59,20 +72,42 @@ export class AgentService {
         role: 'user',
         content: userContent,
       };
-      const messages: AgentMessage[] = [
+      const tools = this.tools.getDefinitions();
+      const prepared = await this.contextService.prepare(
+        sessionKey,
         {
           role: 'system',
           content: `你是一个 QQ 机器人，当前处于${request.scope === 'user' ? '私聊' : '群聊'}。请使用简洁、自然的中文回答。只有在确实需要时调用工具；工具返回的数据需要经过整理后再回复用户。不要编造工具没有返回的信息。`,
         },
-        ...this.memory.get(sessionKey),
         userMessage,
-      ];
+        tools,
+      );
+      let messages: AgentMessage[] = prepared.messages;
 
       for (let round = 0; round < this.maxToolRounds; round += 1) {
-        const completion = await this.provider.complete(
+        const runtimeContext = this.contextService.fitRuntimeMessages(
           messages,
-          this.tools.getDefinitions(),
+          tools,
         );
+        messages = runtimeContext.messages;
+        const startedAt = Date.now();
+        const completion = await this.provider.complete(messages, tools, {
+          maxTokens: this.outputTokenLimit,
+        });
+        this.usageLogger.log({
+          event: 'agent.completion.usage',
+          sessionKey,
+          messageId: request.messageId,
+          round: round + 1,
+          estimatedPromptTokens: runtimeContext.estimatedPromptTokens,
+          usage: completion.usage,
+          metadata: {
+            latencyMs: Date.now() - startedAt,
+            contextMessages: messages.length,
+            summarized: prepared.summarized,
+            truncated: prepared.truncated || runtimeContext.truncated,
+          },
+        });
         const assistantMessage = completion.message;
         messages.push(assistantMessage);
 

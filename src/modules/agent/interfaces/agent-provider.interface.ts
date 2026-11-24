@@ -1,4 +1,5 @@
 import type {
+  AgentCompletionOptions,
   AgentCompletion,
   AgentMessage,
 } from './agent-message.interface.js';
@@ -8,5 +9,6 @@ export interface AgentProvider {
   complete(
     messages: AgentMessage[],
     tools: AgentToolDefinition[],
+    options?: AgentCompletionOptions,
   ): Promise<AgentCompletion>;
 }

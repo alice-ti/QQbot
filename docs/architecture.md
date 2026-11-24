@@ -4,15 +4,15 @@
 
 ## 当前职责
 
-| 目录                   | 职责                                                     |
-| ---------------------- | -------------------------------------------------------- |
-| `src/app.*`            | 根模块、启动配置和静态资源装配                           |
-| `src/modules/webhook/` | 唯一 QQ 回调入口、地址验证、原始请求体验签和 ACK         |
-| `src/modules/bot/`     | QQ 事件校验、去重、续聊窗口、会话队列、命令分发和 QQ API |
-| `src/modules/agent/`   | DeepSeek 对话、会话记忆、工具注册与调用                  |
-| `src/modules/vision/`  | 图片理解 provider，与文本 Agent 分离并复用 DeepSeek 配置  |
-| `src/modules/music/`   | 音乐搜索和平台 provider                                  |
-| `src/modules/tts/`     | MiniMax 语音合成、音频响应校验和 TTS HTTP 接口           |
+| 目录                   | 职责                                                          |
+| ---------------------- | ------------------------------------------------------------- |
+| `src/app.*`            | 根模块、启动配置和静态资源装配                                |
+| `src/modules/webhook/` | 唯一 QQ 回调入口、地址验证、原始请求体验签和 ACK              |
+| `src/modules/bot/`     | QQ 事件校验、去重、续聊窗口、会话队列、命令分发和 QQ API      |
+| `src/modules/agent/`   | DeepSeek 对话、token 预算、滚动摘要、会话记忆、工具注册与调用 |
+| `src/modules/vision/`  | 图片理解 provider，与文本 Agent 分离并复用 DeepSeek 配置      |
+| `src/modules/music/`   | 音乐搜索和平台 provider                                       |
+| `src/modules/tts/`     | MiniMax 语音合成、音频响应校验和 TTS HTTP 接口                |
 
 ## Webhook 与 Bot
 
@@ -27,6 +27,8 @@ QQ 对外回调地址保持为 `POST /api/bot/webhook`，由 `WebhookController`
 同一会话按序执行，不同会话可以并行。固定命令和模型调用均在后台执行，不阻塞 HTTP ACK。处理中的消息与成功消息分别去重，失败任务允许后续重新投递。
 
 任务、去重、唤醒和历史均保存在进程内，正常关闭会等待已接受任务；需要跨进程恢复或扩容时，应使用共享存储和持久化队列。
+
+Agent 请求由上下文服务按 token 预算选择近期消息，接近预算时生成滚动摘要；DeepSeek 返回的 usage 由 provider 转换为本地类型并记录结构化日志。摘要和近期消息仍属于进程内状态，具体生命周期和迁移方向见 [Agent 记忆与上下文](./features/agent/memory.md)。后续接入 Redis 或数据库时，应同时迁移摘要、近期消息、TTL、版本号和清除操作，避免只持久化原始消息而绕过当前上下文预算。
 
 ## 语音链路
 
