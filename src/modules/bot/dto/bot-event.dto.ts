@@ -68,6 +68,16 @@ export class MessageAttachmentDto {
   size?: number;
 }
 
+export class MessageReferenceDto {
+  @IsString()
+  @IsNotEmpty()
+  message_id: string;
+
+  @IsOptional()
+  @IsBoolean()
+  ignore_get_message_error?: boolean;
+}
+
 export class GroupMessageDto {
   @IsString()
   @IsNotEmpty()
@@ -97,6 +107,12 @@ export class GroupMessageDto {
   @ValidateNested({ each: true })
   @Type(() => MessageAttachmentDto)
   attachments?: MessageAttachmentDto[];
+
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => MessageReferenceDto)
+  message_reference?: MessageReferenceDto;
 }
 
 export class C2cMessageAuthorDto {
@@ -127,4 +143,10 @@ export class C2cMessageDto {
   @ValidateNested({ each: true })
   @Type(() => MessageAttachmentDto)
   attachments?: MessageAttachmentDto[];
+
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => MessageReferenceDto)
+  message_reference?: MessageReferenceDto;
 }

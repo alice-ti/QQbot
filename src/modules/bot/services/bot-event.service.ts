@@ -21,6 +21,7 @@ interface BotMessage {
   content: string;
   images: ImageInput[];
   mentioned: boolean;
+  referenceMessageId?: string;
 }
 
 @Injectable()
@@ -133,6 +134,9 @@ export class BotEventService implements OnModuleDestroy {
         content: message.content.trim(),
         images,
         mentioned: false,
+        ...(message.message_reference?.message_id
+          ? { referenceMessageId: message.message_reference.message_id }
+          : {}),
       };
     }
 
@@ -169,7 +173,13 @@ export class BotEventService implements OnModuleDestroy {
     }
     content = content.trim();
     const images = this.extractImages(message.attachments);
-    if (!content && images.length === 0) return;
+    // 引用消息本身也是用户输入；即使当前文本只有 @ 机器人，也要继续读取引用内容。
+    if (
+      !content &&
+      images.length === 0 &&
+      !message.message_reference?.message_id
+    )
+      return;
 
     return {
       scope: 'group',
@@ -182,6 +192,9 @@ export class BotEventService implements OnModuleDestroy {
       content,
       images,
       mentioned,
+      ...(message.message_reference?.message_id
+        ? { referenceMessageId: message.message_reference.message_id }
+        : {}),
     };
   }
 
@@ -255,8 +268,23 @@ export class BotEventService implements OnModuleDestroy {
     }
 
     let messageSequence = 0;
+    let agentContent = content;
+    if (message.referenceMessageId) {
+      const referencedContent = await this.botService.getGroupMessageContent(
+        peerId,
+        message.referenceMessageId,
+      );
+      if (referencedContent) {
+        agentContent = [
+          '[引用的历史消息]',
+          referencedContent,
+          '[当前消息]',
+          content,
+        ].join('\n');
+      }
+    }
     const reply = await this.agentService.reply({
-      content,
+      content: agentContent,
       scope: userOpenid ? 'group-member' : 'group',
       groupOpenid: peerId,
       messageId: id,

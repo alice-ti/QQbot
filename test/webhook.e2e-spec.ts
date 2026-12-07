@@ -112,6 +112,10 @@ describe('QQ webhook (e2e)', () => {
       })
       .overrideProvider(BotService)
       .useValue({
+        getGroupMessageContent: async (
+          _groupOpenid: string,
+          messageId: string,
+        ) => (messageId === 'history-1' ? 'historical message' : undefined),
         sendMessage: async (
           _group: string,
           message: {
@@ -468,6 +472,40 @@ describe('QQ webhook (e2e)', () => {
     ).expect(200);
     await app.get(BotEventService).onModuleDestroy();
     expect(agentMessages).toEqual(['hello <@friend-openid>', 'continue']);
+  });
+
+  it('includes the referenced group message when an @ message quotes history', async () => {
+    const quoted = {
+      ...payload('tell me about that'),
+      d: {
+        ...payload('tell me about that').d,
+        message_reference: { message_id: 'history-1' },
+      },
+    };
+
+    await signedPost(JSON.stringify(quoted)).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+
+    expect(agentMessages).toEqual([
+      '[引用的历史消息]\nhistorical message\n[当前消息]\ntell me about that',
+    ]);
+  });
+
+  it('processes a quoted message even when the current @ message has no text', async () => {
+    const quoted = {
+      ...payload(''),
+      d: {
+        ...payload('').d,
+        message_reference: { message_id: 'history-1' },
+      },
+    };
+
+    await signedPost(JSON.stringify(quoted)).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+
+    expect(agentMessages).toEqual([
+      '[引用的历史消息]\nhistorical message\n[当前消息]\n',
+    ]);
   });
 
   it('ignores bot messages, empty messages, and follow-ups mentioning other people', async () => {
