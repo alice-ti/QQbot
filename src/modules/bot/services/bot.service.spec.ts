@@ -3,7 +3,6 @@ import { BotService } from './bot.service.js';
 import { HttpService } from '@nestjs/axios';
 import { ConfigService } from '@nestjs/config';
 import { TtsService } from '../../tts/tts.service.js';
-import { MusicService } from '../../music/music.service.js';
 import { of } from 'rxjs';
 
 describe('BotService', () => {
@@ -21,7 +20,6 @@ describe('BotService', () => {
             createAudioUrl: async () => 'https://audio.example.com/speech.mp3',
           },
         },
-        { provide: MusicService, useValue: {} },
         {
           provide: ConfigService,
           useValue: {

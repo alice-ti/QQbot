@@ -5,7 +5,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module.js';
 import { AgentService } from '../src/modules/agent/agent.service.js';
 import type { AgentRequest } from '../src/modules/agent/agent.service.js';
-import { SongCommandHandler } from '../src/modules/bot/handlers/song-command.handler.js';
+import type { BaseMessage } from '../src/modules/bot/dto/bot.message.dto.js';
 import { TTSCommandHandler } from '../src/modules/bot/handlers/tts-command.handler.js';
 import type { CommandHandler } from '../src/modules/bot/interfaces/command-handler.interface.js';
 import { BotEventService } from '../src/modules/bot/services/bot-event.service.js';
@@ -24,12 +24,14 @@ describe('QQ webhook (e2e)', () => {
   let commands: string[];
   let agentMessages: string[];
   let replies: string[];
+  let groupReplyBodies: BaseMessage[];
   let privateReplies: {
     userOpenid: string;
     content?: string;
     markdown?: { content: string };
     msg_type: number;
     msg_id: string;
+    msg_seq?: number;
   }[];
   let agentRequests: AgentRequest[];
   let commandWork: Promise<void> | undefined;
@@ -37,6 +39,9 @@ describe('QQ webhook (e2e)', () => {
   let commandStarted: (() => void) | undefined;
   let agentStarted: ((request: AgentRequest) => void) | undefined;
   let requestSpeech: boolean;
+  let speechCount: number;
+  let failReplySequence: number | undefined;
+  let agentReply: string;
   let voiceSequences: number[];
   let textSequences: number[];
 
@@ -67,6 +72,7 @@ describe('QQ webhook (e2e)', () => {
     commands = [];
     agentMessages = [];
     replies = [];
+    groupReplyBodies = [];
     privateReplies = [];
     agentRequests = [];
     commandWork = undefined;
@@ -74,6 +80,9 @@ describe('QQ webhook (e2e)', () => {
     commandStarted = undefined;
     agentStarted = undefined;
     requestSpeech = false;
+    speechCount = 1;
+    failReplySequence = undefined;
+    agentReply = 'Agent reply';
     voiceSequences = [];
     textSequences = [];
     const handler: CommandHandler = {
@@ -116,15 +125,16 @@ describe('QQ webhook (e2e)', () => {
           _groupOpenid: string,
           messageId: string,
         ) => (messageId === 'history-1' ? 'historical message' : undefined),
-        sendMessage: async (
-          _group: string,
-          message: {
-            content?: string;
-            markdown?: { content: string };
-            msg_seq?: number;
-          },
-        ) => {
+        sendMessage: async (_group: string, message: BaseMessage) => {
+          if (
+            failReplySequence !== undefined &&
+            message.msg_seq === failReplySequence
+          ) {
+            failReplySequence = undefined;
+            throw new Error('QQ unavailable');
+          }
           replies.push(message.markdown?.content ?? message.content ?? '');
+          groupReplyBodies.push(message);
           textSequences.push(message.msg_seq);
         },
         sendTTSMessage: async (
@@ -147,18 +157,21 @@ describe('QQ webhook (e2e)', () => {
       })
       .overrideProvider(AgentService)
       .useValue({
+        clearSession: () => undefined,
         reply: async (agentRequest: AgentRequest) => {
           agentRequests.push(agentRequest);
           agentMessages.push(agentRequest.content);
           agentStarted?.(agentRequest);
           await agentWork;
-          if (requestSpeech) await agentRequest.sendTts?.('hello');
-          return 'Agent reply';
+          if (requestSpeech) {
+            for (let index = 0; index < speechCount; index += 1) {
+              await agentRequest.sendTts?.('hello');
+            }
+          }
+          return agentReply;
         },
       })
       .overrideProvider(TTSCommandHandler)
-      .useValue(handler)
-      .overrideProvider(SongCommandHandler)
       .useValue(handler)
       .overrideProvider(TtsService)
       .useValue({})
@@ -275,27 +288,36 @@ describe('QQ webhook (e2e)', () => {
     expect(commands).toEqual([]);
   });
 
-  it.each(['/TTS hello', '/SONG hello'])(
-    'ACKs before a slow fixed command completes: %s',
+  it('/TTS keeps ACK fast while the fixed command is running', async () => {
+    const content = '/TTS hello';
+    let release: () => void;
+    commandWork = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      commandStarted = resolve;
+    });
+    try {
+      await signedPost(JSON.stringify(payload(content)))
+        .timeout({ response: 2000, deadline: 4000 })
+        .expect(200)
+        .expect({ op: 12 });
+      await started;
+      expect(commands).toEqual([content]);
+      expect(agentMessages).toEqual([]);
+    } finally {
+      release();
+    }
+  });
+
+  it.each(['/TTSX hello', '/SONG hello'])(
+    'passes unrecognized commands to the Agent: %s',
     async (content) => {
-      let release: () => void;
-      commandWork = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const started = new Promise<void>((resolve) => {
-        commandStarted = resolve;
-      });
-      try {
-        await signedPost(JSON.stringify(payload(content)))
-          .timeout({ response: 2000, deadline: 4000 })
-          .expect(200)
-          .expect({ op: 12 });
-        await started;
-        expect(commands).toEqual([content]);
-        expect(agentMessages).toEqual([]);
-      } finally {
-        release();
-      }
+      await signedPost(JSON.stringify(payload(content))).expect(200);
+      await app.get(BotEventService).onModuleDestroy();
+
+      expect(commands).toEqual([]);
+      expect(agentMessages).toEqual([content]);
     },
   );
 
@@ -323,6 +345,112 @@ describe('QQ webhook (e2e)', () => {
     await app.get(BotEventService).onModuleDestroy();
     expect(voiceSequences).toEqual([1]);
     expect(textSequences).toEqual([2]);
+  });
+
+  it('splits long group replies into ordered QQ-safe messages', async () => {
+    agentReply = `${'a'.repeat(999)}\n${'b'.repeat(999)}\nend`;
+
+    await signedPost(JSON.stringify(payload())).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+
+    expect(replies).toEqual([
+      `${'a'.repeat(999)}\n`,
+      `${'b'.repeat(999)}\n`,
+      'end',
+    ]);
+    expect(textSequences).toEqual([1, 2, 3]);
+    expect(groupReplyBodies.every((body) => body.msg_type === 0)).toBe(true);
+  });
+
+  it('pages overflowing group replies without sharing them across members', async () => {
+    agentReply = 'x'.repeat(5_001);
+    await signedPost(JSON.stringify(payload())).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+
+    expect(replies).toEqual([
+      ...Array<string>(4).fill('x'.repeat(1_000)),
+      '回复较长，发送 /MORE 查看剩余内容。',
+    ]);
+    expect(textSequences).toEqual([1, 2, 3, 4, 5]);
+
+    const other = payload('/MORE');
+    other.d.id = 'other-more';
+    other.d.author.member_openid = 'user-2';
+    await signedPost(JSON.stringify(other)).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    expect(replies.at(-1)).toBe('当前没有待发送的剩余内容。');
+
+    await signedPost(JSON.stringify(groupMessage('more-1', '/MORE'))).expect(
+      200,
+    );
+    await app.get(BotEventService).onModuleDestroy();
+    expect(replies.slice(-2)).toEqual(['x'.repeat(1_000), 'x']);
+    expect(
+      groupReplyBodies.slice(-2).map((body) => [body.msg_id, body.msg_seq]),
+    ).toEqual([
+      ['more-1', 1],
+      ['more-1', 2],
+    ]);
+    expect(agentMessages).toEqual(['hello']);
+  });
+
+  it('counts voice replies against the same group reply quota', async () => {
+    requestSpeech = true;
+    speechCount = 3;
+    agentReply = 'x'.repeat(2_501);
+    await signedPost(JSON.stringify(payload())).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+
+    expect(voiceSequences).toEqual([1, 2, 3]);
+    expect(textSequences).toEqual([4, 5]);
+    expect(replies).toEqual([
+      'x'.repeat(1_000),
+      '回复较长，发送 /MORE 查看剩余内容。',
+    ]);
+
+    await signedPost(
+      JSON.stringify(groupMessage('more-voice', '/MORE')),
+    ).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    expect(replies.slice(-2)).toEqual(['x'.repeat(1_000), 'x'.repeat(501)]);
+    expect(agentMessages).toHaveLength(1);
+  });
+
+  it('keeps failed fragments for /MORE and does not rerun the Agent on redelivery', async () => {
+    agentReply = 'x'.repeat(2_300);
+    failReplySequence = 2;
+    await signedPost(JSON.stringify(payload())).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    expect(replies).toEqual(['x'.repeat(1_000)]);
+
+    await signedPost(JSON.stringify(payload())).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    expect(agentMessages).toHaveLength(1);
+    expect(replies).toHaveLength(1);
+
+    await signedPost(
+      JSON.stringify(groupMessage('retry-more', '/MORE')),
+    ).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    expect(replies.join('')).toBe(agentReply);
+    expect(textSequences).toEqual([1, 1, 2]);
+  });
+
+  it('clears pending reply fragments when the conversation is reset', async () => {
+    agentReply = 'x'.repeat(5_001);
+    await signedPost(JSON.stringify(payload())).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    await signedPost(JSON.stringify(groupMessage('clear', '/CLEAR'))).expect(
+      200,
+    );
+    await app.get(BotEventService).onModuleDestroy();
+    await signedPost(
+      JSON.stringify(groupMessage('more-cleared', '/MORE')),
+    ).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+
+    expect(replies.at(-1)).toBe('当前没有待发送的剩余内容。');
+    expect(agentMessages).toHaveLength(1);
   });
 
   it.each(['/api/ollama/models', '/api/comic/download/123456'])(
@@ -382,10 +510,57 @@ describe('QQ webhook (e2e)', () => {
         userOpenid: 'user-1',
         markdown: { content: 'Agent reply' },
         msg_id: 'private-1',
+        msg_seq: 1,
         msg_type: 2,
       },
     ]);
     expect(replies).toEqual([]);
+  });
+
+  it('splits long private replies into safe chunks', async () => {
+    agentReply = 'x'.repeat(1_001);
+
+    await signedPost(JSON.stringify(privateMessage('private-long', 'hello')))
+      .expect(200)
+      .expect({ op: 12 });
+    await app.get(BotEventService).onModuleDestroy();
+
+    expect(privateReplies.map((reply) => reply.content)).toEqual([
+      'x'.repeat(1_000),
+      'x',
+    ]);
+    expect(privateReplies.map((reply) => reply.msg_seq)).toEqual([1, 2]);
+    expect(
+      privateReplies.every((reply) => reply.msg_id === 'private-long'),
+    ).toBe(true);
+  });
+
+  it('uses four private reply slots and continues under the new incoming message ID', async () => {
+    agentReply = 'x'.repeat(4_501);
+    await signedPost(
+      JSON.stringify(privateMessage('private-pages', 'hello')),
+    ).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+
+    expect(privateReplies.map((reply) => reply.content)).toEqual([
+      ...Array<string>(3).fill('x'.repeat(1_000)),
+      '回复较长，发送 /MORE 查看剩余内容。',
+    ]);
+    expect(privateReplies.map((reply) => reply.msg_seq)).toEqual([1, 2, 3, 4]);
+
+    await signedPost(
+      JSON.stringify(privateMessage('private-more', '/MORE')),
+    ).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    expect(privateReplies.slice(-2).map((reply) => reply.content)).toEqual([
+      'x'.repeat(1_000),
+      'x'.repeat(501),
+    ]);
+    expect(privateReplies.slice(-2).map((reply) => reply.msg_id)).toEqual([
+      'private-more',
+      'private-more',
+    ]);
+    expect(agentMessages).toHaveLength(1);
   });
 
   it('forwards private image attachments even when the caption is empty', async () => {

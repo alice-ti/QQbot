@@ -1,7 +1,7 @@
 # Agent 对话
 
 - 源码：`src/modules/agent/`
-- 入口：被唤醒规则接受且未匹配 `/TTS`、`/SONG` 的群消息，以及 C2C 私聊消息，进入 `AgentService`。
+- 入口：被唤醒规则接受且未匹配 `/TTS` 的群消息，以及 C2C 私聊消息，进入 `AgentService`。
 - 模型：通过 DeepSeek 的 OpenAI 兼容 `chat/completions` 接口调用。
 - 会话：群聊按 `qqbot:<appId>:group:<groupOpenid>:user:<userOpenid>` 隔离到群成员，私聊使用 `qqbot:<appId>:user:<userOpenid>`；缺少成员标识的旧格式群 @ 消息兼容群级会话。历史保存在内存中，空闲 30 分钟后清理，使用 token 预算保留近期消息，较早消息会压缩为滚动摘要，最多维护 1000 个会话。
 
@@ -35,11 +35,11 @@ Agent 工具采用注册表模式。每个工具提供名称、说明、JSON Sch
 
 私聊没有群语音发送上下文，调用 `text_to_speech` 时会明确返回不支持，不会向群里发送消息。
 
-同一轮工具语音和最终文字回复使用不同的 `msg_seq`，避免 QQ 将后续回复判为重复。语音配置和失败行为见 [TTS 文档](../tts/README.md)。
+同一轮工具语音和最终文字回复使用不同的 `msg_seq`，并共用 QQ 被动回复次数。短回复使用 Markdown，长回复分片为纯文本；额度不足时通过 `/MORE` 续发，见 [长回复与续发](../bot/conversations.md#长回复与续发)。语音配置和失败行为见 [TTS 文档](../tts/README.md)。
 
 ## 消息处理
 
-QQ Webhook 在验签并接受事件后返回 HTTP `200` 和 `{ "op": 12 }`。`BotEventService` 在后台分发固定命令或调用 Agent，模型请求和工具执行完成后通过 QQ 消息接口回复。Agent 的群聊和私聊回复使用 `msg_type: 2` 的 Markdown 消息体；固定命令和语音消息继续使用各自的消息类型。固定命令仍然优先执行；任务及会话保存在内存中，进程重启后不恢复。
+QQ Webhook 在验签并接受事件后返回 HTTP `200` 和 `{ "op": 12 }`。`BotEventService` 在后台分发固定命令或调用 Agent，模型请求和工具执行完成后通过 QQ 消息接口回复。Agent 的群聊和私聊短回复使用 `msg_type: 2` 的 Markdown，长回复分片使用 `msg_type: 0` 的纯文本；固定命令和语音消息继续使用各自的消息类型。固定命令仍然优先执行；任务及会话保存在内存中，进程重启后不恢复。
 
 同一群成员或私聊会话按接收顺序执行，后续消息读取上一轮完成后的上下文。群聊免 @ 续聊的配置和平台权限见 [群聊续聊与私聊](../bot/conversations.md)。
 

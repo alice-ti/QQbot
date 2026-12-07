@@ -44,6 +44,6 @@ Agent 请求由上下文服务按 token 预算选择近期消息，接近预算�
 
 控制器负责协议适配，业务编排放在 service 或 handler，外部接口响应在各自 service 中转换为本地类型。配置通过 `ConfigService` 读取，外部调用设置超时，日志不输出密钥、完整请求对象或签名音频链接。
 
-`BotService` 当前集中 QQ token、文本消息、音乐卡片和语音上传；继续扩展平台能力时，可进一步拆分 QQ API 适配与消息用例。
+`BotService` 当前集中 QQ token、消息发送、引用文本读取和语音上传；`ReplyDeliveryService` 管理分片发送与暂存续发。继续扩展平台能力时，可进一步拆分 QQ API 适配与消息用例。
 
 接口、配置和兼容变更应同步更新对应的 [feature 文档](./features/README.md)。

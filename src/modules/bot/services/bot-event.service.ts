@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import type { OnModuleDestroy } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { AgentService } from '../../agent/agent.service.js';
@@ -7,11 +8,19 @@ import type { ImageInput } from '../../vision/interfaces/image-understanding.int
 import { BotCommand } from '../constants/commands.js';
 import { C2cMessageDto, GroupMessageDto } from '../dto/bot-event.dto.js';
 import { MsgType } from '../dto/bot.message.dto.js';
-import { SongCommandHandler } from '../handlers/song-command.handler.js';
 import { TTSCommandHandler } from '../handlers/tts-command.handler.js';
 import type { CommandHandler } from '../interfaces/command-handler.interface.js';
 import { BotService } from './bot.service.js';
 import { GroupConversationService } from './group-conversation.service.js';
+import { ReplyDeliveryService } from './reply-delivery.service.js';
+import {
+  DEFAULT_QQ_MESSAGE_CHUNK_SIZE,
+  splitMessageContent,
+} from './message-splitter.js';
+
+// Use QQ's ordinary passive-reply quotas, regardless of group admin privileges.
+const GROUP_REPLY_LIMIT = 5;
+const PRIVATE_REPLY_LIMIT = 4;
 
 interface BotMessage {
   scope: 'group' | 'user';
@@ -32,18 +41,28 @@ export class BotEventService implements OnModuleDestroy {
   private readonly pendingMessages = new Set<string>();
   private readonly tasks = new Set<Promise<void>>();
   private readonly conversationTasks = new Map<string, Promise<void>>();
+  private readonly messageChunkSize: number;
 
   constructor(
     private readonly botService: BotService,
     private readonly agentService: AgentService,
     private readonly groupConversations: GroupConversationService,
+    private readonly replyDelivery: ReplyDeliveryService,
+    configService: ConfigService,
     ttsHandler: TTSCommandHandler,
-    songHandler: SongCommandHandler,
   ) {
     this.commandHandlers = new Map<BotCommand, CommandHandler>([
       [BotCommand.TTS, ttsHandler],
-      [BotCommand.SONG, songHandler],
     ]);
+    this.messageChunkSize =
+      configService.get<number>('qq.messageChunkSize') ??
+      DEFAULT_QQ_MESSAGE_CHUNK_SIZE;
+    if (
+      !Number.isSafeInteger(this.messageChunkSize) ||
+      this.messageChunkSize < 64
+    ) {
+      throw new Error('qq.messageChunkSize must be an integer of at least 64');
+    }
   }
 
   enqueue(eventType: string, data: Record<string, unknown>): void {
@@ -74,11 +93,7 @@ export class BotEventService implements OnModuleDestroy {
     }
 
     this.pendingMessages.add(messageKey);
-    const conversationKey = JSON.stringify([
-      message.scope,
-      message.peerId,
-      message.userOpenid,
-    ]);
+    const conversationKey = this.getConversationKey(message);
     const previousTask = this.conversationTasks.get(conversationKey);
     // 下一轮事件循环才执行业务，保证所有命令及 Agent 都不阻塞 HTTP ACK。
     const task = new Promise<void>((resolve) => setImmediate(resolve))
@@ -218,8 +233,10 @@ export class BotEventService implements OnModuleDestroy {
 
   private async handleMessage(message: BotMessage): Promise<void> {
     const { id, peerId, userOpenid, content, images } = message;
+    const conversationKey = this.getConversationKey(message);
     const normalizedContent = content.trim().toUpperCase();
     if (normalizedContent === '/NEW' || normalizedContent === '/CLEAR') {
+      this.replyDelivery.clear(conversationKey);
       this.agentService.clearSession(
         peerId,
         userOpenid,
@@ -242,6 +259,20 @@ export class BotEventService implements OnModuleDestroy {
       }
       return;
     }
+
+    if (normalizedContent === '/MORE') {
+      if (message.scope === 'group' && !message.userOpenid) {
+        this.queueReply(
+          conversationKey,
+          '当前消息缺少成员标识，无法安全续发历史回复。',
+        );
+      } else if (!this.replyDelivery.has(conversationKey)) {
+        this.queueReply(conversationKey, '当前没有待发送的剩余内容。');
+      }
+      await this.sendQueuedReply(message, conversationKey);
+      return;
+    }
+
     if (message.scope === 'user') {
       const reply = await this.agentService.reply({
         scope: 'user',
@@ -250,17 +281,19 @@ export class BotEventService implements OnModuleDestroy {
         messageId: id,
         ...(images.length > 0 ? { images } : {}),
       });
-      await this.botService.sendPrivateMessage(peerId, {
-        msg_type: MsgType.Markdown,
-        markdown: { content: reply },
-        msg_id: id,
-      });
+      this.queueReply(conversationKey, reply);
+      await this.sendQueuedReply(message, conversationKey);
       return;
     }
 
-    const command = Object.values(BotCommand).find((item) =>
-      content.trim().startsWith(item),
-    );
+    const command = Object.values(BotCommand).find((item) => {
+      const normalized = content.trim();
+      return (
+        normalized === item ||
+        (normalized.startsWith(item) &&
+          /^\s/u.test(normalized.slice(item.length)))
+      );
+    });
     const handler = command && this.commandHandlers.get(command);
     if (handler) {
       await handler.handle({ content, groupOpenid: peerId, messageId: id });
@@ -290,8 +323,12 @@ export class BotEventService implements OnModuleDestroy {
       messageId: id,
       userOpenid,
       ...(images.length > 0 ? { images } : {}),
-      sendTts: (text, voiceId) =>
-        this.botService.sendTTSMessage(
+      sendTts: (text, voiceId) => {
+        // Reserve two slots for text and, if needed, the continuation hint.
+        if (messageSequence >= GROUP_REPLY_LIMIT - 2) {
+          return Promise.reject(new Error('当前消息的语音回复次数已达上限。'));
+        }
+        return this.botService.sendTTSMessage(
           peerId,
           {
             msg_type: 7,
@@ -300,13 +337,62 @@ export class BotEventService implements OnModuleDestroy {
             msg_seq: ++messageSequence,
           },
           voiceId,
-        ),
+        );
+      },
     });
-    await this.botService.sendMessage(peerId, {
-      msg_type: MsgType.Markdown,
-      markdown: { content: reply },
-      msg_id: id,
-      msg_seq: ++messageSequence,
-    });
+    this.queueReply(conversationKey, reply);
+    await this.sendQueuedReply(message, conversationKey, messageSequence);
+  }
+
+  private getConversationKey(message: BotMessage): string {
+    return JSON.stringify([message.scope, message.peerId, message.userOpenid]);
+  }
+
+  private queueReply(conversationKey: string, reply: string): void {
+    const chunks = splitMessageContent(reply, this.messageChunkSize);
+    // Long replies use literal text so split Markdown syntax cannot invalidate
+    // a chunk. Short replies keep the existing Markdown rendering.
+    this.replyDelivery.queue(conversationKey, chunks, chunks.length > 1);
+  }
+
+  private async sendQueuedReply(
+    message: BotMessage,
+    conversationKey: string,
+    initialSequence = 0,
+  ): Promise<void> {
+    let sequence = initialSequence;
+    const canContinue = message.scope === 'user' || !!message.userOpenid;
+    const limit =
+      message.scope === 'group' ? GROUP_REPLY_LIMIT : PRIVATE_REPLY_LIMIT;
+    try {
+      await this.replyDelivery.deliver(
+        conversationKey,
+        limit - initialSequence,
+        async (content, plainText) => {
+          const body = {
+            ...(plainText
+              ? { msg_type: MsgType.Text, content }
+              : { msg_type: MsgType.Markdown, markdown: { content } }),
+            msg_id: message.id,
+            msg_seq: ++sequence,
+          };
+          if (message.scope === 'group') {
+            await this.botService.sendMessage(message.peerId, body);
+          } else {
+            await this.botService.sendPrivateMessage(message.peerId, body);
+          }
+        },
+        canContinue,
+      );
+    } catch (error: unknown) {
+      // Keep unsent content for /MORE, and finish this accepted event. Replaying
+      // the Agent could repeat tools and restart msg_seq after a partial reply.
+      this.logger.error(
+        `QQ reply delivery failed; remaining content is available via /MORE`,
+        error instanceof Error ? error.stack : undefined,
+      );
+    } finally {
+      if (!canContinue) this.replyDelivery.clear(conversationKey);
+    }
   }
 }
