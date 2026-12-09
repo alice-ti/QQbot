@@ -4,6 +4,8 @@ import { DeepSeekProvider } from './deepseek.provider.js';
 describe('DeepSeekProvider', () => {
   it('forwards output limits and exposes usage from the API response', async () => {
     const calls: unknown[] = [];
+    const configs: unknown[] = [];
+    const controller = new AbortController();
     const response = {
       data: {
         choices: [
@@ -23,8 +25,9 @@ describe('DeepSeekProvider', () => {
     };
     const provider = new DeepSeekProvider(
       {
-        post: (_url: string, body: unknown) => {
+        post: (_url: string, body: unknown, config: unknown) => {
           calls.push(body);
+          configs.push(config);
           return {
             subscribe: (observer: { next: (value: unknown) => void }) => {
               observer.next(response);
@@ -45,7 +48,7 @@ describe('DeepSeekProvider', () => {
     const result = await provider.complete(
       [{ role: 'user', content: 'hello' }],
       [],
-      { maxTokens: 128 },
+      { maxTokens: 128, signal: controller.signal },
     );
 
     expect(result.usage).toEqual({
@@ -57,6 +60,9 @@ describe('DeepSeekProvider', () => {
     });
     expect(calls[0]).toEqual(
       expect.objectContaining({ model: 'test-model', max_tokens: 128 }),
+    );
+    expect(configs[0]).toEqual(
+      expect.objectContaining({ signal: controller.signal }),
     );
   });
 });

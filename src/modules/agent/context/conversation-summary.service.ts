@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { truncateTextToTokens } from './agent-token-estimator.js';
 import type { AgentMessage, AgentProvider } from '../interfaces/index.js';
 import { AgentUsageLogger } from './agent-usage-logger.service.js';
+import { throwIfAborted } from '../../../common/cancellation.js';
 
 @Injectable()
 export class ConversationSummaryService {
@@ -28,7 +29,9 @@ export class ConversationSummaryService {
     sessionKey: string,
     existingSummary: string | undefined,
     messages: AgentMessage[],
+    signal?: AbortSignal,
   ): Promise<string> {
+    throwIfAborted(signal);
     if (messages.length === 0 && !existingSummary) {
       return '';
     }
@@ -50,8 +53,9 @@ export class ConversationSummaryService {
         { role: 'user', content: source },
       ],
       [],
-      { maxTokens: this.summaryTokenLimit },
+      { maxTokens: this.summaryTokenLimit, ...(signal ? { signal } : {}) },
     );
+    throwIfAborted(signal);
     this.usageLogger.log({
       event: 'agent.summary.usage',
       sessionKey,

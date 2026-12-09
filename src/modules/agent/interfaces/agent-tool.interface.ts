@@ -20,6 +20,7 @@ export interface AgentToolContext {
   messageId: string;
   userOpenid?: string;
   sendTts?: (text: string, voiceId?: string) => Promise<void>;
+  signal?: AbortSignal;
 }
 
 export interface AgentToolResult {

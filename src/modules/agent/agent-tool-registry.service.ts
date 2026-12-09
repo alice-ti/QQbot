@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { throwIfAborted } from '../../common/cancellation.js';
 import type {
   AgentTool,
   AgentToolContext,
@@ -27,14 +28,18 @@ export class AgentToolRegistryService {
     args: unknown,
     context: AgentToolContext,
   ): Promise<AgentToolResult> {
+    throwIfAborted(context.signal);
     const tool = this.tools.get(name);
     if (!tool) {
       return { content: `未知工具：${name}` };
     }
 
     try {
-      return await tool.execute(args, context);
+      const result = await tool.execute(args, context);
+      throwIfAborted(context.signal);
+      return result;
     } catch (error) {
+      throwIfAborted(context.signal);
       this.logger.error(
         `Agent tool failed: ${name}`,
         error instanceof Error ? error.stack : undefined,

@@ -50,18 +50,36 @@ export function truncateTextToTokens(value: string, maxTokens: number): string {
     return value;
   }
 
+  const suffix = '\n[消息因上下文预算被截断]';
+  const characters = Array.from(value);
   let low = 0;
-  let high = value.length;
-  while (low < high) {
-    const middle = Math.ceil((low + high) / 2);
-    if (estimateTextTokens(value.slice(0, middle)) <= maxTokens) {
-      low = middle;
+  let high = characters.length;
+  let best = '';
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    const candidate = `${characters.slice(0, middle).join('')}${suffix}`;
+    if (estimateTextTokens(candidate) <= maxTokens) {
+      best = candidate;
+      low = middle + 1;
     } else {
       high = middle - 1;
     }
   }
+  if (best) return best;
 
-  const suffix = '\n[消息因上下文预算被截断]';
-  const available = Math.max(0, low - suffix.length);
-  return `${value.slice(0, available)}${suffix}`;
+  // Very small budgets cannot fit the explanatory suffix. Keep the prefix
+  // within the requested estimate instead of returning an over-budget marker.
+  low = 0;
+  high = characters.length;
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    const candidate = characters.slice(0, middle).join('');
+    if (estimateTextTokens(candidate) <= maxTokens) {
+      best = candidate;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return best;
 }

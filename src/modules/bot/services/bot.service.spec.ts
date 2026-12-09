@@ -4,9 +4,11 @@ import { HttpService } from '@nestjs/axios';
 import { ConfigService } from '@nestjs/config';
 import { TtsService } from '../../tts/tts.service.js';
 import { of } from 'rxjs';
+import { jest } from '@jest/globals';
 
 describe('BotService', () => {
   let service: BotService;
+  let ttsService: TtsService;
   let calls: { url: string; body: unknown; options: unknown }[];
 
   beforeEach(async () => {
@@ -55,11 +57,83 @@ describe('BotService', () => {
     }).compile();
 
     service = module.get<BotService>(BotService);
+    ttsService = module.get(TtsService);
   });
+
+  afterEach(() => jest.restoreAllMocks());
 
   it('should be defined', () => {
     expect(service).toBeDefined();
   });
+
+  it('does not upload or send voice when cancelled during synthesis', async () => {
+    let completeSynthesis: (url: string) => void;
+    const synthesis = new Promise<string>((resolve) => {
+      completeSynthesis = resolve;
+    });
+    let synthesisStarted: () => void;
+    const started = new Promise<void>((resolve) => {
+      synthesisStarted = resolve;
+    });
+    jest.spyOn(ttsService, 'createAudioUrl').mockImplementation(() => {
+      synthesisStarted();
+      return synthesis;
+    });
+    const controller = new AbortController();
+    const sending = service.sendTTSMessage(
+      'group-1',
+      { content: 'hello', msg_type: 7, msg_id: 'message-1' },
+      undefined,
+      controller.signal,
+    );
+    const cancelled = expect(sending).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    await started;
+    controller.abort();
+    completeSynthesis('https://audio.example.com/late.mp3');
+    await cancelled;
+    await synthesis;
+    expect(ttsService.createAudioUrl).toHaveBeenCalledWith(
+      'hello',
+      undefined,
+      controller.signal,
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it.each(['group', 'private'])(
+    'does not send a late %s reply after cancellation during token refresh',
+    async (scope) => {
+      let finishRefresh: (token: string) => void;
+      const refresh = new Promise<string>((resolve) => {
+        finishRefresh = resolve;
+      });
+      let refreshStarted: () => void;
+      const started = new Promise<void>((resolve) => {
+        refreshStarted = resolve;
+      });
+      jest.spyOn(service, 'getAccessToken').mockImplementation(() => {
+        refreshStarted();
+        return refresh;
+      });
+      const controller = new AbortController();
+      const message = { content: 'late', msg_type: 0, msg_id: 'message-1' };
+      const sending =
+        scope === 'group'
+          ? service.sendMessage('group-1', message, controller.signal)
+          : service.sendPrivateMessage('user-1', message, controller.signal);
+      const cancelled = expect(sending).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      await started;
+      controller.abort();
+      await cancelled;
+      finishRefresh('late-token');
+      await refresh;
+      expect(calls).toEqual([]);
+    },
+  );
 
   it('routes group and private replies to separate endpoints using the same token', async () => {
     const message = { content: 'hello', msg_type: 0, msg_id: 'message-1' };

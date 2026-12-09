@@ -15,7 +15,6 @@
 | Feature   | 源码目录               | 文档目录                                   |
 | --------- | ---------------------- | ------------------------------------------ |
 | QQ 机器人 | `src/modules/bot/`     | [`features/bot/`](./features/bot/)         |
-| 音乐      | `src/modules/music/`   | [`features/music/`](./features/music/)     |
 | TTS       | `src/modules/tts/`     | [`features/tts/`](./features/tts/)         |
 | Webhook   | `src/modules/webhook/` | [`features/webhook/`](./features/webhook/) |
 | Agent     | `src/modules/agent/`   | [`features/agent/`](./features/agent/)     |

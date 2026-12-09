@@ -1,8 +1,12 @@
 import { ConfigService } from '@nestjs/config';
-import { of } from 'rxjs';
+import { Logger } from '@nestjs/common';
+import { jest } from '@jest/globals';
+import { Observable, of, Subject } from 'rxjs';
 import { DeepSeekVisionProvider } from './deepseek-vision.provider.js';
 
 describe('DeepSeekVisionProvider', () => {
+  afterEach(() => jest.restoreAllMocks());
+
   it('sends image URLs and the same DeepSeek model configuration to chat completions', async () => {
     const calls: { url: string; body: unknown; options: unknown }[] = [];
     const provider = new DeepSeekVisionProvider(
@@ -21,7 +25,7 @@ describe('DeepSeekVisionProvider', () => {
       new ConfigService({
         'deepseek.apiKey': 'test-key',
         'deepseek.baseUrl': 'https://api.example.com',
-        'deepseek.model': 'deepseek-flash',
+        'deepseek.model': 'deepseek-v4-pro',
         'deepseek.timeoutMs': 12000,
       }),
     );
@@ -37,7 +41,7 @@ describe('DeepSeekVisionProvider', () => {
       {
         url: 'https://api.example.com/chat/completions',
         body: {
-          model: 'deepseek-flash',
+          model: 'deepseek-v4-pro',
           messages: [
             {
               role: 'system',
@@ -76,7 +80,7 @@ describe('DeepSeekVisionProvider', () => {
       new ConfigService({
         'deepseek.apiKey': 'test-key',
         'deepseek.baseUrl': 'https://api.deepseek.com',
-        'deepseek.model': 'deepseek-flash',
+        'deepseek.model': 'deepseek-v4-pro',
         'deepseek.timeoutMs': 30_000,
       }),
     );
@@ -84,5 +88,82 @@ describe('DeepSeekVisionProvider', () => {
     await expect(
       provider.describe([{ url: 'http://example.com/image.png' }]),
     ).rejects.toThrow('图片地址无效');
+  });
+
+  const createProvider = (post: unknown) =>
+    new DeepSeekVisionProvider(
+      { post } as never,
+      new ConfigService({
+        'deepseek.apiKey': 'test-key',
+        'deepseek.baseUrl': 'https://api.example.com',
+        'deepseek.model': 'deepseek-v4-pro',
+        'deepseek.timeoutMs': 12_000,
+      }),
+    );
+
+  it('does not start a vision request when its signal is already cancelled', async () => {
+    const post = jest.fn();
+    const controller = new AbortController();
+    const reason = new DOMException('Conversation stopped', 'AbortError');
+    controller.abort(reason);
+
+    await expect(
+      createProvider(post).describe(
+        [{ url: 'https://cdn.example.com/image.png' }],
+        'Describe this image',
+        controller.signal,
+      ),
+    ).rejects.toBe(reason);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('passes the native cancellation signal only to HTTP options and preserves its reason', async () => {
+    const controller = new AbortController();
+    const reason = new DOMException('Vision task timed out', 'TimeoutError');
+    const post = jest.fn(
+      (_url: string, _body: unknown, options: { signal: AbortSignal }) =>
+        new Observable((subscriber) => {
+          const abort = () =>
+            subscriber.error(new Error('HTTP request cancelled'));
+          options.signal.addEventListener('abort', abort, { once: true });
+          return () => options.signal.removeEventListener('abort', abort);
+        }),
+    );
+    const errorLog = jest.spyOn(Logger.prototype, 'error');
+    const result = createProvider(post).describe(
+      [{ url: 'https://cdn.example.com/image.png' }],
+      'Describe this image',
+      controller.signal,
+    );
+    const cancelled = expect(result).rejects.toBe(reason);
+    expect(post.mock.calls[0][2]).toEqual(
+      expect.objectContaining({ signal: controller.signal }),
+    );
+    expect(post.mock.calls[0][1]).not.toHaveProperty('signal');
+    controller.abort(reason);
+
+    await cancelled;
+    expect(errorLog).not.toHaveBeenCalled();
+  });
+
+  it('does not return a late image description after cancellation', async () => {
+    const lateResponse = new Subject<{ data: unknown }>();
+    const post = jest.fn().mockReturnValue(lateResponse);
+    const controller = new AbortController();
+    const reason = new DOMException('Conversation stopped', 'AbortError');
+    const errorLog = jest.spyOn(Logger.prototype, 'error');
+    const result = createProvider(post).describe(
+      [{ url: 'https://cdn.example.com/image.png' }],
+      undefined,
+      controller.signal,
+    );
+    const cancelled = expect(result).rejects.toBe(reason);
+    controller.abort(reason);
+    lateResponse.next({
+      data: { choices: [{ message: { content: 'Late description' } }] },
+    });
+
+    await cancelled;
+    expect(errorLog).not.toHaveBeenCalled();
   });
 });

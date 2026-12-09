@@ -42,7 +42,11 @@ export class TtsVoiceCatalogService {
     this.cacheTtlMs = configService.get<number>('tts.voiceCatalogTtlMs') ?? 0;
   }
 
-  async listVoices(forceRefresh = false): Promise<TtsVoice[]> {
+  async listVoices(
+    forceRefresh = false,
+    signal?: AbortSignal,
+  ): Promise<TtsVoice[]> {
+    signal?.throwIfAborted();
     if (
       !forceRefresh &&
       this.cachedVoices &&
@@ -60,6 +64,7 @@ export class TtsVoiceCatalogService {
           this.endpoint,
           { voice_type: 'all' },
           {
+            ...(signal ? { signal } : {}),
             timeout: this.timeoutMs,
             headers: {
               Authorization: `Bearer ${this.apiKey}`,
@@ -68,6 +73,7 @@ export class TtsVoiceCatalogService {
           },
         ),
       );
+      signal?.throwIfAborted();
       const data = response.data;
       if (data?.base_resp?.status_code !== 0) {
         throw new Error(
@@ -80,10 +86,12 @@ export class TtsVoiceCatalogService {
         ...this.normalize(data?.voice_cloning, 'voice_cloning'),
         ...this.normalize(data?.voice_generation, 'voice_generation'),
       ];
+      signal?.throwIfAborted();
       this.cachedVoices = voices;
       this.cachedAt = Date.now();
       return [...voices];
     } catch (error) {
+      signal?.throwIfAborted();
       this.logger.warn(
         `MiniMax voice catalog request failed: ${
           error instanceof Error ? error.message : 'unknown error'
@@ -93,13 +101,18 @@ export class TtsVoiceCatalogService {
     }
   }
 
-  async resolveVoice(query?: string): Promise<TtsVoice | undefined> {
+  async resolveVoice(
+    query?: string,
+    signal?: AbortSignal,
+  ): Promise<TtsVoice | undefined> {
+    signal?.throwIfAborted();
     const normalizedQuery = query?.trim();
     if (!normalizedQuery) return undefined;
 
-    const voices = await this.listVoices();
+    const voices = await this.listVoices(false, signal);
+    signal?.throwIfAborted();
     const exact = voices.find((voice) =>
-      [voice.voiceId, voice.name, ...voice.descriptions].some(
+      [voice.voiceId, voice.name].some(
         (value) => value?.trim() === normalizedQuery,
       ),
     );
@@ -107,6 +120,14 @@ export class TtsVoiceCatalogService {
 
     const queryTokens = this.getTokens(normalizedQuery);
     const querySignals = this.getSignals(normalizedQuery);
+    if (querySignals.has('male') && querySignals.has('female')) {
+      return undefined;
+    }
+    const requestedGender = querySignals.has('male')
+      ? 'male'
+      : querySignals.has('female')
+        ? 'female'
+        : undefined;
     let best: { voice: TtsVoice; score: number } | undefined;
     for (const voice of voices) {
       const searchableText = [voice.voiceId, voice.name, ...voice.descriptions]
@@ -118,6 +139,12 @@ export class TtsVoiceCatalogService {
         if (searchable.has(token)) score += 1;
       }
       const voiceSignals = this.getSignals(searchableText);
+      if (
+        requestedGender &&
+        voiceSignals.has(requestedGender === 'male' ? 'female' : 'male')
+      ) {
+        continue;
+      }
       for (const signal of querySignals) {
         if (voiceSignals.has(signal)) score += 3;
       }
@@ -174,7 +201,11 @@ export class TtsVoiceCatalogService {
   }
 
   private getSignals(value: string): Set<string> {
-    const normalized = value.toLowerCase();
+    const normalized = value
+      .replace(/([a-z])([A-Z])/g, '$1 $2')
+      .replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
+      .toLowerCase();
+    const englishWords = new Set(normalized.match(/[a-z]+/g) ?? []);
     const signals = new Set<string>();
     const groups = {
       male: ['男', '男性', '男生', '男声', '大爷', '爷爷', 'male', 'man'],
@@ -183,7 +214,13 @@ export class TtsVoiceCatalogService {
       young: ['青年', '年轻', '少年', '少女', 'young', 'youth'],
     };
     for (const [signal, keywords] of Object.entries(groups)) {
-      if (keywords.some((keyword) => normalized.includes(keyword))) {
+      if (
+        keywords.some((keyword) =>
+          /^[a-z]+$/.test(keyword)
+            ? englishWords.has(keyword)
+            : normalized.includes(keyword),
+        )
+      ) {
         signals.add(signal);
       }
     }

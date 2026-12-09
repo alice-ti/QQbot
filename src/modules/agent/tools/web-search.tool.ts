@@ -1,8 +1,13 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { AgentToolRegistryService } from '../agent-tool-registry.service.js';
-import type { AgentTool, AgentToolResult } from '../interfaces/index.js';
+import type {
+  AgentTool,
+  AgentToolContext,
+  AgentToolResult,
+} from '../interfaces/index.js';
 import { WebSearchService } from '../../search/web-search.service.js';
 import { ConfigService } from '@nestjs/config';
+import { throwIfAborted } from '../../../common/cancellation.js';
 
 interface WebSearchArgs {
   query?: string;
@@ -49,7 +54,11 @@ export class WebSearchTool implements AgentTool, OnModuleInit {
     this.registry.register(this);
   }
 
-  async execute(args: unknown): Promise<AgentToolResult> {
+  async execute(
+    args: unknown,
+    context?: AgentToolContext,
+  ): Promise<AgentToolResult> {
+    throwIfAborted(context?.signal);
     const input = (args ?? {}) as WebSearchArgs;
     const query = input.query?.trim();
     if (!query) {
@@ -67,7 +76,12 @@ export class WebSearchTool implements AgentTool, OnModuleInit {
       ? input.count
       : this.maxResults;
     const count = Math.min(Math.max(requestedCount, 1), this.maxResults);
-    const response = await this.searchService.search({ query, count });
+    const response = await this.searchService.search({
+      query,
+      count,
+      ...(context?.signal ? { signal: context.signal } : {}),
+    });
+    throwIfAborted(context?.signal);
     if (response.error) {
       return {
         content: JSON.stringify({

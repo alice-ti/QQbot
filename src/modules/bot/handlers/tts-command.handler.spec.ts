@@ -20,11 +20,12 @@ describe('TTSCommandHandler', () => {
       groupOpenid: 'group-1',
       messageId: 'message-1',
     });
-    expect(bot.sendTTSMessage).toHaveBeenCalledWith('group-1', {
-      content: '你好',
-      msg_type: 7,
-      msg_id: 'message-1',
-    });
+    expect(bot.sendTTSMessage).toHaveBeenCalledWith(
+      'group-1',
+      { content: '你好', msg_type: 7, msg_id: 'message-1' },
+      undefined,
+      undefined,
+    );
     expect(bot.sendMessage).not.toHaveBeenCalled();
   });
 
@@ -39,6 +40,7 @@ describe('TTSCommandHandler', () => {
     expect(bot.sendMessage).toHaveBeenCalledWith(
       'group-1',
       expect.objectContaining({ msg_type: 0, msg_id: 'message-1' }),
+      undefined,
     );
   });
 
@@ -53,10 +55,29 @@ describe('TTSCommandHandler', () => {
       groupOpenid: 'group-1',
       messageId: 'message-1',
     });
-    expect(bot.sendMessage).toHaveBeenCalledWith('group-1', {
-      content: '语音服务未配置',
-      msg_type: 0,
-      msg_id: 'message-1',
+    expect(bot.sendMessage).toHaveBeenCalledWith(
+      'group-1',
+      { content: '语音服务未配置', msg_type: 0, msg_id: 'message-1' },
+      undefined,
+    );
+  });
+
+  it('does not send an error reply when the command is cancelled', async () => {
+    const { bot, handler } = setup();
+    const controller = new AbortController();
+    bot.sendTTSMessage.mockImplementationOnce(async () => {
+      controller.abort();
+      throw new DOMException('Cancelled', 'AbortError');
     });
+
+    await expect(
+      handler.handle({
+        content: '/TTS 你好',
+        groupOpenid: 'group-1',
+        messageId: 'message-1',
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(bot.sendMessage).not.toHaveBeenCalled();
   });
 });

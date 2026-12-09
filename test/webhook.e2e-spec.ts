@@ -1,9 +1,11 @@
 import type { INestApplication } from '@nestjs/common';
+import { jest } from '@jest/globals';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { AppModule } from '../src/app.module.js';
 import { AgentService } from '../src/modules/agent/agent.service.js';
+import { AgentToolRegistryService } from '../src/modules/agent/agent-tool-registry.service.js';
 import type { AgentRequest } from '../src/modules/agent/agent.service.js';
 import type { BaseMessage } from '../src/modules/bot/dto/bot.message.dto.js';
 import { TTSCommandHandler } from '../src/modules/bot/handlers/tts-command.handler.js';
@@ -85,6 +87,13 @@ describe('QQ webhook (e2e)', () => {
     agentReply = 'Agent reply';
     voiceSequences = [];
     textSequences = [];
+    await createApp();
+  });
+
+  async function createApp(
+    userRateLimitMax = 0,
+    taskTimeoutMs = 120_000,
+  ): Promise<void> {
     const handler: CommandHandler = {
       handle: async ({ content }) => {
         commands.push(content);
@@ -99,12 +108,15 @@ describe('QQ webhook (e2e)', () => {
           ({
             'qq.secret': QQ_TEST_SECRET,
             'qq.appId': 'test-app',
-            'qq.groupFollowUpMs': 120_000,
+            'qq.groupFollowUpMs': 300_000,
             'qq.maxActiveMembers': 1_000,
             'qq.apiTimeoutMs': 15_000,
             'qq.uploadTimeoutMs': 30_000,
+            'qq.userRateLimitMax': userRateLimitMax,
+            'qq.userRateLimitWindowMs': 60_000,
+            'qq.taskTimeoutMs': taskTimeoutMs,
             'deepseek.baseUrl': 'https://api.deepseek.com',
-            'deepseek.model': 'deepseek-flash',
+            'deepseek.model': 'deepseek-v4-pro',
             'deepseek.timeoutMs': 30_000,
             'tts.baseUrl': 'https://api.minimax.cn',
             'tts.model': 'speech-2.8-turbo',
@@ -180,11 +192,17 @@ describe('QQ webhook (e2e)', () => {
     app = module.createNestApplication({ rawBody: true, logger: false });
     app.setGlobalPrefix('api');
     await app.init();
-  });
+  }
 
   afterEach(async () => {
     await app.close();
+    jest.restoreAllMocks();
   });
+
+  async function enableRateLimit(maxRequests = 2): Promise<void> {
+    await app.close();
+    await createApp(maxRequests);
+  }
 
   function signedPost(body: string) {
     return request(app.getHttpServer())
@@ -310,7 +328,7 @@ describe('QQ webhook (e2e)', () => {
     }
   });
 
-  it.each(['/TTSX hello', '/SONG hello'])(
+  it.each(['/TTSX hello', '/UNKNOWN hello'])(
     'passes unrecognized commands to the Agent: %s',
     async (content) => {
       await signedPost(JSON.stringify(payload(content))).expect(200);
@@ -503,6 +521,7 @@ describe('QQ webhook (e2e)', () => {
         content: 'hello',
         userOpenid: 'user-1',
         messageId: 'private-1',
+        signal: expect.any(AbortSignal),
       },
     ]);
     expect(privateReplies).toEqual([
@@ -583,6 +602,7 @@ describe('QQ webhook (e2e)', () => {
         content: '',
         userOpenid: 'user-1',
         messageId: 'private-image-1',
+        signal: expect.any(AbortSignal),
         images: [
           {
             contentType: 'image/png',
@@ -792,6 +812,309 @@ describe('QQ webhook (e2e)', () => {
     await signedPost(body).expect(200).expect({ op: 12 });
     await app.get(BotEventService).onModuleDestroy();
     expect(commands).toEqual(['/TTS retry', '/TTS retry']);
+  });
+
+  it('returns local group and private help without invoking the Agent', async () => {
+    expect(
+      app
+        .get(AgentToolRegistryService)
+        .getDefinitions()
+        .map((tool) => tool.name)
+        .sort(),
+    ).toEqual(['text_to_speech', 'web_search']);
+    await signedPost(JSON.stringify(payload('/help'))).expect(200);
+    await signedPost(JSON.stringify(privateMessage('help-private', '/HeLp')))
+      .expect(200)
+      .expect({ op: 12 });
+    await app.get(BotEventService).onModuleDestroy();
+
+    expect(agentMessages).toEqual([]);
+    expect(commands).toEqual([]);
+    expect(replies[0]).toContain('/TTS');
+    expect(replies[0]).toContain('/STOP');
+    expect(privateReplies[0].content).toContain('/HELP');
+    expect(privateReplies[0].content).not.toContain('/TTS');
+    expect(privateReplies[0].content).toContain('私聊暂不支持语音回复');
+  });
+
+  it.each(['/HELPX', '/STOPX'])(
+    'treats a command prefix as ordinary text: %s',
+    async (content) => {
+      await signedPost(JSON.stringify(payload(content))).expect(200);
+      await app.get(BotEventService).onModuleDestroy();
+      expect(agentMessages).toEqual([content]);
+    },
+  );
+
+  it('stops slow work immediately, skips queued requests, and discards late replies', async () => {
+    let release: () => void;
+    agentWork = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      agentStarted = () => resolve();
+    });
+    const queued = {
+      ...payload('queued'),
+      d: { ...payload('queued').d, id: 'queued' },
+    };
+    try {
+      await signedPost(JSON.stringify(payload('slow'))).expect(200);
+      await started;
+      await signedPost(JSON.stringify(queued)).expect(200);
+      await signedPost(JSON.stringify(groupMessage('stop', '/stop')))
+        .timeout({ response: 2000, deadline: 4000 })
+        .expect(200)
+        .expect({ op: 12 });
+      await app.get(BotEventService).onModuleDestroy();
+
+      expect(agentRequests[0].signal?.aborted).toBe(true);
+      expect(agentMessages).toEqual(['slow']);
+      expect(replies).toHaveLength(1);
+      expect(replies[0]).toContain('已停止');
+
+      // The mock intentionally ignores AbortSignal and finishes late.
+      agentReply = 'late reply that must not be sent';
+      release();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(replies).toHaveLength(1);
+      await signedPost(JSON.stringify(queued)).expect(200);
+      await app.get(BotEventService).onModuleDestroy();
+      expect(agentMessages).toEqual(['slow']);
+
+      await signedPost(
+        JSON.stringify(groupMessage('after-stop', 'ignored')),
+      ).expect(200);
+      expect(agentMessages).toEqual(['slow']);
+      const more = {
+        ...payload('/MORE'),
+        d: { ...payload('/MORE').d, id: 'more-after-stop' },
+      };
+      await signedPost(JSON.stringify(more)).expect(200);
+      await app.get(BotEventService).onModuleDestroy();
+      expect(replies.at(-1)).toBe('当前没有待发送的剩余内容。');
+
+      agentWork = undefined;
+      agentReply = 'fresh reply';
+      const fresh = {
+        ...payload('fresh'),
+        d: { ...payload('fresh').d, id: 'fresh' },
+      };
+      await signedPost(JSON.stringify(fresh)).expect(200);
+      await app.get(BotEventService).onModuleDestroy();
+      expect(agentMessages).toEqual(['slow', 'fresh']);
+      expect(replies.at(-1)).toBe('fresh reply');
+    } finally {
+      release();
+    }
+  });
+
+  it('stops only the selected group member and keeps private chat independent', async () => {
+    await signedPost(JSON.stringify(payload('first member'))).expect(200);
+    const other = payload('second member');
+    other.d.id = 'other-member';
+    other.d.author.member_openid = 'user-2';
+    await signedPost(JSON.stringify(other)).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    await signedPost(JSON.stringify(groupMessage('stop-own', '/STOP'))).expect(
+      200,
+    );
+    await app.get(BotEventService).onModuleDestroy();
+
+    await signedPost(
+      JSON.stringify(groupMessage('own-ignored', 'ignored')),
+    ).expect(200);
+    const followUp = groupMessage('other-follow-up', 'other keeps chatting');
+    followUp.d.author.member_openid = 'user-2';
+    await signedPost(JSON.stringify(followUp)).expect(200);
+    await signedPost(
+      JSON.stringify(
+        privateMessage('private-independent', 'private keeps chatting'),
+      ),
+    ).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+
+    expect(agentMessages).toEqual([
+      'first member',
+      'second member',
+      'other keeps chatting',
+      'private keeps chatting',
+    ]);
+    expect(privateReplies).toHaveLength(1);
+  });
+
+  it('times out only the current request and keeps queued work usable', async () => {
+    await app.close();
+    await createApp(0, 100);
+    let release!: () => void;
+    agentWork = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      agentStarted = () => resolve();
+    });
+    const slow = JSON.stringify(payload('timed request'));
+    try {
+      await signedPost(slow).expect(200).expect({ op: 12 });
+      await started;
+      agentWork = undefined;
+      await signedPost(
+        JSON.stringify(groupMessage('after-timeout', 'queued request')),
+      ).expect(200);
+      await app.get(BotEventService).onModuleDestroy();
+
+      expect(agentRequests[0].signal?.reason).toMatchObject({
+        name: 'TimeoutError',
+      });
+      expect(agentRequests[1].signal?.aborted).toBe(false);
+      expect(agentMessages).toEqual(['timed request', 'queued request']);
+      expect(replies).toEqual(['Agent reply']);
+      await signedPost(slow).expect(200);
+      await app.get(BotEventService).onModuleDestroy();
+      expect(agentMessages).toHaveLength(2);
+    } finally {
+      release();
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(replies).toEqual(['Agent reply']);
+  });
+
+  it('clears pending continuations on STOP and allows private chat to restart', async () => {
+    agentReply = 'x'.repeat(5_001);
+    await signedPost(
+      JSON.stringify(privateMessage('private-long-stop', 'long')),
+    ).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    await signedPost(
+      JSON.stringify(privateMessage('private-stop', '/STOP')),
+    ).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    await signedPost(
+      JSON.stringify(privateMessage('private-no-more', '/MORE')),
+    ).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    expect(privateReplies.at(-1)?.markdown?.content).toBe(
+      '当前没有待发送的剩余内容。',
+    );
+
+    agentReply = 'new private reply';
+    await signedPost(
+      JSON.stringify(privateMessage('private-new', 'new')),
+    ).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    expect(agentMessages).toEqual(['long', 'new']);
+    expect(privateReplies.at(-1)?.markdown?.content).toBe('new private reply');
+  });
+
+  it('limits each author before business work and sends one notice per window', async () => {
+    await enableRateLimit();
+    const first = JSON.stringify(payload('first'));
+    await signedPost(first).expect(200);
+    await signedPost(first).expect(200);
+    await signedPost(
+      JSON.stringify(groupMessage('second-budget', 'second')),
+    ).expect(200);
+    const excess = JSON.stringify(
+      groupMessage('third-budget', '/TTS rejected'),
+    );
+    await signedPost(excess).expect(200).expect({ op: 12 });
+    await signedPost(excess).expect(200);
+    await signedPost(
+      JSON.stringify(groupMessage('fourth-budget', 'also rejected')),
+    ).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+
+    expect(agentMessages).toEqual(['first', 'second']);
+    expect(commands).toEqual([]);
+    expect(
+      replies.filter((reply) => reply.includes('消息太频繁')),
+    ).toHaveLength(1);
+
+    const other = payload('other author');
+    other.d.id = 'other-budget';
+    other.d.author.member_openid = 'user-2';
+    await signedPost(JSON.stringify(other)).expect(200);
+    await signedPost(
+      JSON.stringify(
+        privateMessage('separate-private-budget', 'private budget'),
+      ),
+    ).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    expect(agentMessages).toEqual([
+      'first',
+      'second',
+      'other author',
+      'private budget',
+    ]);
+  });
+
+  it('shares group limits across groups for the same author and ignores unawakened messages', async () => {
+    await enableRateLimit();
+    await signedPost(
+      JSON.stringify(groupMessage('not-awake', 'ignored')),
+    ).expect(200);
+    await signedPost(JSON.stringify(payload('group one'))).expect(200);
+    const secondGroup = payload('group two');
+    secondGroup.d.id = 'second-group';
+    secondGroup.d.group_openid = 'group-2';
+    await signedPost(JSON.stringify(secondGroup)).expect(200);
+    const thirdGroup = payload('group three rejected');
+    thirdGroup.d.id = 'third-group';
+    thirdGroup.d.group_openid = 'group-3';
+    await signedPost(JSON.stringify(thirdGroup)).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    expect(agentMessages).toEqual(['group one', 'group two']);
+    expect(
+      replies.filter((reply) => reply.includes('消息太频繁')),
+    ).toHaveLength(1);
+  });
+
+  it('recovers a user budget at the window boundary without replaying rejected events', async () => {
+    await enableRateLimit();
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000);
+    await signedPost(JSON.stringify(payload('one'))).expect(200);
+    await signedPost(JSON.stringify(groupMessage('window-two', 'two'))).expect(
+      200,
+    );
+    const rejected = JSON.stringify(
+      groupMessage('window-rejected', 'old rejected'),
+    );
+    await signedPost(rejected).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    now.mockReturnValue(61_000);
+    await signedPost(rejected).expect(200);
+    await signedPost(
+      JSON.stringify(groupMessage('window-new', 'new window')),
+    ).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+    expect(agentMessages).toEqual(['one', 'two', 'new window']);
+  });
+
+  it('always stops active work even when the author has exhausted the normal budget', async () => {
+    await enableRateLimit(1);
+    let release: () => void;
+    agentWork = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      agentStarted = () => resolve();
+    });
+    try {
+      await signedPost(JSON.stringify(payload('slow limited'))).expect(200);
+      await started;
+      await signedPost(
+        JSON.stringify(groupMessage('excess-slow', 'rejected')),
+      ).expect(200);
+      await signedPost(
+        JSON.stringify(groupMessage('stop-limited', '/STOP')),
+      ).expect(200);
+      await app.get(BotEventService).onModuleDestroy();
+      expect(agentRequests[0].signal?.aborted).toBe(true);
+      expect(agentMessages).toEqual(['slow limited']);
+      expect(replies.some((reply) => reply.includes('已停止'))).toBe(true);
+    } finally {
+      release();
+    }
   });
 
   it('keeps GET distinct from the POST callback', async () => {

@@ -9,15 +9,18 @@ import { AgentModule } from '../agent/agent.module.js';
 import { BotEventService } from './services/bot-event.service.js';
 import { GroupConversationService } from './services/group-conversation.service.js';
 import { ReplyDeliveryService } from './services/reply-delivery.service.js';
+import { RateLimitModule } from '../rate-limit/rate-limit.module.js';
+import { ConversationTaskService } from './services/conversation-task.service.js';
 
 @Module({
-  imports: [ConfigModule, HttpModule, TtsModule, AgentModule],
+  imports: [ConfigModule, HttpModule, TtsModule, AgentModule, RateLimitModule],
   controllers: [BotController],
   providers: [
     BotService,
     BotEventService,
     GroupConversationService,
     ReplyDeliveryService,
+    ConversationTaskService,
     TTSCommandHandler,
   ],
   exports: [BotService, BotEventService],

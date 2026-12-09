@@ -6,6 +6,7 @@ import type {
 } from '../interfaces/index.js';
 import { AgentToolRegistryService } from '../agent-tool-registry.service.js';
 import { TtsVoiceCatalogService } from '../../tts/tts-voice-catalog.service.js';
+import { throwIfAborted } from '../../../common/cancellation.js';
 
 interface TtsArgs {
   text?: string;
@@ -48,6 +49,7 @@ export class TtsTool implements AgentTool, OnModuleInit {
     args: unknown,
     context: AgentToolContext,
   ): Promise<AgentToolResult> {
+    throwIfAborted(context.signal);
     const input = (args as TtsArgs | undefined) ?? {};
     const text = input.text?.trim();
     if (!text) {
@@ -63,7 +65,11 @@ export class TtsTool implements AgentTool, OnModuleInit {
     let voiceId: string | undefined;
     let voiceName = '默认音色';
     if (input.voice?.trim()) {
-      const voice = await this.voiceCatalog.resolveVoice(input.voice);
+      const voice = await this.voiceCatalog.resolveVoice(
+        input.voice,
+        context.signal,
+      );
+      throwIfAborted(context.signal);
       if (!voice) {
         return {
           content:
@@ -74,7 +80,9 @@ export class TtsTool implements AgentTool, OnModuleInit {
       voiceName = voice.name ?? voice.voiceId;
     }
 
+    throwIfAborted(context.signal);
     await context.sendTts(text, voiceId);
+    throwIfAborted(context.signal);
     return { content: `语音已使用${voiceName}发送到当前 QQ 群。` };
   }
 }

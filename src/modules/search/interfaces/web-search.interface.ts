@@ -2,6 +2,7 @@ export interface WebSearchRequest {
   query: string;
   count: number;
   originalQuestion?: string;
+  signal?: AbortSignal;
 }
 
 export interface WebSearchResult {

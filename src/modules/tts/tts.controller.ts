@@ -5,10 +5,12 @@ import {
   HttpCode,
   Post,
   StreamableFile,
+  UseGuards,
   ValidationPipe,
 } from '@nestjs/common';
 import { SynthesizeSpeechDto } from './dto/synthesize-speech.dto.js';
 import { TtsService } from './tts.service.js';
+import { TtsHttpRateLimitGuard } from './tts-http-rate-limit.guard.js';
 
 @Controller('tts')
 export class TtsController {
@@ -20,6 +22,7 @@ export class TtsController {
   }
 
   @Post('synthesize')
+  @UseGuards(TtsHttpRateLimitGuard)
   @HttpCode(200)
   async synthesize(
     @Body(new ValidationPipe({ transform: true, whitelist: true }))

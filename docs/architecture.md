@@ -11,7 +11,6 @@
 | `src/modules/bot/`     | QQ 事件校验、去重、续聊窗口、会话队列、命令分发和 QQ API      |
 | `src/modules/agent/`   | DeepSeek 对话、token 预算、滚动摘要、会话记忆、工具注册与调用 |
 | `src/modules/vision/`  | 图片理解 provider，与文本 Agent 分离并复用 DeepSeek 配置      |
-| `src/modules/music/`   | 音乐搜索和平台 provider                                       |
 | `src/modules/tts/`     | MiniMax 语音合成、音频响应校验和 TTS HTTP 接口                |
 
 ## Webhook 与 Bot
@@ -24,7 +23,9 @@ QQ 对外回调地址保持为 `POST /api/bot/webhook`，由 `WebhookController`
 
 `WebhookModule` 导入 `BotModule`，直接调用导出的 `BotEventService`，没有内部 HTTP 转发。群 @、全量群消息和私聊统一归一化处理；`GroupConversationService` 按群和成员管理免 @ 窗口。
 
-同一会话按序执行，不同会话可以并行。固定命令和模型调用均在后台执行，不阻塞 HTTP ACK。处理中的消息与成功消息分别去重，失败任务允许后续重新投递。
+同一会话按序执行，不同会话可以并行。`ConversationTaskService` 统一管理会话队列、停止控制器、单任务执行期限和任务清理；`BotEventService` 负责协议归一化、去重、限频及业务分发。固定命令和模型调用均在后台执行，不阻塞 HTTP ACK。处理中的消息与成功消息分别去重，普通失败任务允许后续重新投递；主动取消和执行超时不重放旧请求。
+
+任务执行时将会话停止信号与当前任务的期限信号通过 `AbortSignal.any()` 合并，下游仅接收只读 `signal`。任务边界保留一次 `runWithAbort` 以释放不支持取消的工作；QQ 凭据刷新保留独立等待取消，刷新本身仍可供后续请求使用。Agent、工具和 provider 直接 await 并透传原生 HTTP signal，不逐层重复 race。工具切换、缓存及记忆提交和消息发送前检查取消状态，保留原生 reason，区分主动停止与超时。
 
 任务、去重、唤醒和历史均保存在进程内，正常关闭会等待已接受任务；需要跨进程恢复或扩容时，应使用共享存储和持久化队列。
 

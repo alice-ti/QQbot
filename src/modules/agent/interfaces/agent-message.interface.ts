@@ -27,6 +27,7 @@ export interface AgentUsage {
 
 export interface AgentCompletionOptions {
   maxTokens?: number;
+  signal?: AbortSignal;
 }
 
 export interface AgentCompletion {

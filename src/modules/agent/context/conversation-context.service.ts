@@ -1,12 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { throwIfAborted } from '../../../common/cancellation.js';
 import { ConversationMemoryService } from '../memory/conversation-memory.service.js';
 import type { AgentMessage, AgentToolDefinition } from '../interfaces/index.js';
 import { ConversationSummaryService } from './conversation-summary.service.js';
 import {
   estimateMessagesTokens,
   estimateTextTokens,
-  truncateTextToTokens,
 } from './agent-token-estimator.js';
 
 export interface PreparedAgentContext {
@@ -48,26 +48,19 @@ export class ConversationContextService {
     systemMessage: AgentMessage,
     userMessage: AgentMessage,
     tools: AgentToolDefinition[],
+    signal?: AbortSignal,
   ): Promise<PreparedAgentContext> {
+    throwIfAborted(signal);
     let state = this.memory.get(sessionKey);
-    let currentUserMessage = userMessage;
     let summarized = false;
     let truncated = false;
-
-    currentUserMessage = this.fitCurrentMessage(
-      systemMessage,
-      state.summary,
-      currentUserMessage,
-      tools,
-    );
-    truncated = currentUserMessage.content !== userMessage.content;
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const selected = this.selectRecentMessages(
         systemMessage,
         state.summary,
         state.messages,
-        currentUserMessage,
+        userMessage,
         tools,
       );
       const shouldSummarize =
@@ -78,11 +71,11 @@ export class ConversationContextService {
           state.messages.length > 2);
 
       if (!shouldSummarize) {
+        const fitted = this.fitRuntimeMessages(selected.messages, tools);
         return {
-          messages: selected.messages,
-          estimatedPromptTokens: selected.estimatedPromptTokens,
+          ...fitted,
           summarized,
-          truncated,
+          truncated: truncated || fitted.truncated,
         };
       }
 
@@ -98,7 +91,9 @@ export class ConversationContextService {
           sessionKey,
           state.summary,
           dropped,
+          signal,
         );
+        throwIfAborted(signal);
         state = {
           summary: summary || state.summary,
           messages: retained,
@@ -106,6 +101,7 @@ export class ConversationContextService {
         this.memory.compact(sessionKey, state.summary, state.messages);
         summarized = true;
       } catch (error) {
+        throwIfAborted(signal);
         this.logger.warn(
           `Conversation summary failed for ${sessionKey}: ${
             error instanceof Error ? error.message : 'unknown error'
@@ -122,12 +118,11 @@ export class ConversationContextService {
       systemMessage,
       state.summary,
       state.messages,
-      currentUserMessage,
+      userMessage,
       tools,
     );
     return {
-      messages: selected.messages,
-      estimatedPromptTokens: selected.estimatedPromptTokens,
+      ...this.fitRuntimeMessages(selected.messages, tools),
       summarized,
       truncated: true,
     };
@@ -147,42 +142,125 @@ export class ConversationContextService {
       };
     }
 
-    const next = [...messages];
-    const currentUserIndex = next.reduce(
+    const next = messages.map((message) => ({ ...message }));
+    let currentUserIndex = next.reduce(
       (last, message, index) => (message.role === 'user' ? index : last),
       -1,
     );
-    const historyStart = next[1]?.role === 'system' ? 2 : 1;
+    if (currentUserIndex < 0) {
+      throw new Error('Agent context must include a current user message');
+    }
+    let historyStart = 0;
+    while (next[historyStart]?.role === 'system') historyStart += 1;
     while (
       estimateMessagesTokens(next, tools) > this.tokenBudget &&
       historyStart < currentUserIndex
     ) {
-      next.splice(historyStart, 1);
+      // Drop a complete old turn, including any tool calls and responses, and
+      // move the boundary with the array so the current turn is never removed.
+      let turnEnd = historyStart + 1;
+      while (turnEnd < currentUserIndex && next[turnEnd].role !== 'user') {
+        turnEnd += 1;
+      }
+      const removed = turnEnd - historyStart;
+      next.splice(historyStart, removed);
+      currentUserIndex -= removed;
     }
 
-    if (estimateMessagesTokens(next, tools) > this.tokenBudget) {
-      const userIndex = next.reduce(
-        (last, message, index) => (message.role === 'user' ? index : last),
-        -1,
+    const minimal = next
+      .filter((message, index) => index === 0 || index >= historyStart)
+      .map((message, index) =>
+        index === 0 && message.role === 'system'
+          ? message
+          : { ...message, content: '' },
       );
-      if (userIndex >= 0) {
-        const fixed = [...next];
-        fixed[userIndex] = { ...fixed[userIndex], content: '' };
-        const available = Math.max(
-          0,
-          this.tokenBudget - estimateMessagesTokens(fixed, tools),
-        );
-        const content = next[userIndex].content ?? '';
-        next[userIndex] = {
-          ...next[userIndex],
-          content: truncateTextToTokens(content, available),
-        };
+    if (estimateMessagesTokens(minimal, tools) > this.tokenBudget) {
+      throw new Error(
+        'agent.contextTokenBudget cannot fit system instructions and tool metadata',
+      );
+    }
+
+    const toolContents = next
+      .filter(
+        (message, index) => index > currentUserIndex && message.role === 'tool',
+      )
+      .map((message) => ({ message, content: message.content }));
+    if (toolContents.length > 0) {
+      // Reserve evidence before fitting a long question. Short results stay
+      // intact; large results can use half the available content budget while
+      // the other half remains available for the question and summary.
+      const reservation = next
+        .filter((_message, index) => index === 0 || index >= historyStart)
+        .map((message, index) => ({
+          ...message,
+          content:
+            (index === 0 && message.role === 'system') ||
+            message.role === 'tool'
+              ? message.content
+              : '',
+        }));
+      const reservedToolIndexes = reservation.flatMap((message, index) =>
+        message.role === 'tool' ? [index] : [],
+      );
+      const fixedTokens = estimateMessagesTokens(minimal, tools);
+      this.fitContentGroup(
+        reservation,
+        reservedToolIndexes,
+        tools,
+        fixedTokens + Math.floor((this.tokenBudget - fixedTokens) / 2),
+      );
+      for (let index = 0; index < toolContents.length; index += 1) {
+        toolContents[index].message.content =
+          reservation[reservedToolIndexes[index]].content;
       }
+    }
+    this.fitContentGroup(
+      next,
+      next.flatMap((message, index) =>
+        index > currentUserIndex && message.role === 'assistant' ? [index] : [],
+      ),
+      tools,
+    );
+    this.fitContentGroup(
+      next,
+      Array.from(
+        { length: Math.max(0, historyStart - 1) },
+        (_, index) => index + 1,
+      ),
+      tools,
+    );
+
+    // The optional rolling summary may be omitted entirely when even its
+    // empty message structure would crowd out the current question.
+    while (
+      estimateMessagesTokens(next, tools) > this.tokenBudget &&
+      historyStart > 1
+    ) {
+      next.splice(1, 1);
+      historyStart -= 1;
+      currentUserIndex -= 1;
+    }
+    if (estimateMessagesTokens(next, tools) > this.tokenBudget) {
+      this.fitContentGroup(next, [currentUserIndex], tools);
+    }
+    // Once the other content fits around the reservation, refill from the
+    // original results so budget released by summary/user trimming is used.
+    for (const { message, content } of toolContents) message.content = content;
+    this.fitContentGroup(
+      next,
+      next.flatMap((message, index) =>
+        index > currentUserIndex && message.role === 'tool' ? [index] : [],
+      ),
+      tools,
+    );
+    const fittedEstimate = estimateMessagesTokens(next, tools);
+    if (fittedEstimate > this.tokenBudget) {
+      throw new Error('Agent context cannot fit agent.contextTokenBudget');
     }
 
     return {
       messages: next,
-      estimatedPromptTokens: estimateMessagesTokens(next, tools),
+      estimatedPromptTokens: fittedEstimate,
       summarized: false,
       truncated: true,
     };
@@ -228,28 +306,67 @@ export class ConversationContextService {
     };
   }
 
-  private fitCurrentMessage(
-    systemMessage: AgentMessage,
-    summary: string | undefined,
-    userMessage: AgentMessage,
+  private fitContentGroup(
+    messages: AgentMessage[],
+    indexes: number[],
     tools: AgentToolDefinition[],
-  ): AgentMessage {
-    const fixed = [
-      ...this.createPrefix(systemMessage, summary),
-      { ...userMessage, content: '' },
-    ];
-    const available = Math.max(
-      0,
-      this.tokenBudget - estimateMessagesTokens(fixed, tools),
-    );
-    const content = userMessage.content ?? '';
-    if (estimateTextTokens(content) <= available) {
-      return userMessage;
-    }
-    return {
-      ...userMessage,
-      content: truncateTextToTokens(content, available),
+    tokenBudget = this.tokenBudget,
+  ): void {
+    if (estimateMessagesTokens(messages, tools) <= tokenBudget) return;
+    const contents = indexes
+      .filter((index) => Boolean(messages[index].content))
+      .map((index) => ({
+        index,
+        characters: Array.from(messages[index].content!),
+      }));
+    if (contents.length === 0) return;
+
+    for (const { index } of contents) messages[index].content = '';
+    if (estimateMessagesTokens(messages, tools) > tokenBudget) return;
+
+    const candidates = (limit: number, suffix: string) =>
+      contents.map(({ characters }) => {
+        const length = Math.min(characters.length, limit);
+        const original = characters.join('');
+        const candidate =
+          characters.slice(0, length).join('') +
+          (length < characters.length ? suffix : '');
+        // A marker must not replace a shorter complete piece of evidence.
+        return estimateTextTokens(JSON.stringify(candidate)) <
+          estimateTextTokens(JSON.stringify(original))
+          ? candidate
+          : original;
+      });
+    const assign = (values: string[]) => {
+      for (let index = 0; index < contents.length; index += 1) {
+        messages[contents[index].index].content = values[index];
+      }
     };
+
+    const suffix = ['\n[消息因上下文预算被截断]', '[truncated]', ''].find(
+      (candidate) => {
+        assign(candidates(0, candidate));
+        return estimateMessagesTokens(messages, tools) <= tokenBudget;
+      },
+    )!;
+    const maxLength = Math.max(
+      ...contents.map(({ characters }) => characters.length),
+    );
+    let low = 0;
+    let high = maxLength;
+    let best = candidates(0, suffix);
+    while (low <= high) {
+      const middle = Math.floor((low + high) / 2);
+      const candidate = candidates(middle, suffix);
+      assign(candidate);
+      if (estimateMessagesTokens(messages, tools) <= tokenBudget) {
+        best = candidate;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    assign(best);
   }
 
   private createPrefix(

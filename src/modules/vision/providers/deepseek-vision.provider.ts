@@ -54,7 +54,12 @@ export class DeepSeekVisionProvider implements ImageUnderstandingProvider {
     }
   }
 
-  async describe(images: ImageInput[], userPrompt?: string): Promise<string> {
+  async describe(
+    images: ImageInput[],
+    userPrompt?: string,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    signal?.throwIfAborted();
     if (images.length === 0) {
       return '';
     }
@@ -96,6 +101,7 @@ export class DeepSeekVisionProvider implements ImageUnderstandingProvider {
             max_tokens: 2_048,
           },
           {
+            ...(signal ? { signal } : {}),
             timeout: this.timeoutMs,
             maxContentLength: 256 * 1024,
             headers: {
@@ -105,6 +111,7 @@ export class DeepSeekVisionProvider implements ImageUnderstandingProvider {
           },
         ),
       );
+      signal?.throwIfAborted();
 
       const message = response.data?.choices?.[0]?.message;
       const contentText = this.getTextContent(message?.content);
@@ -123,6 +130,7 @@ export class DeepSeekVisionProvider implements ImageUnderstandingProvider {
       }
       return contentText;
     } catch (error: unknown) {
+      signal?.throwIfAborted();
       // 只记录状态和服务商返回的短错误信息，不记录请求正文、密钥或临时图片 URL。
       this.logger.error(
         `DeepSeek vision request failed: ${JSON.stringify(

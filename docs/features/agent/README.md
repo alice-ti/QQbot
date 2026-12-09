@@ -2,7 +2,7 @@
 
 - 源码：`src/modules/agent/`
 - 入口：被唤醒规则接受且未匹配 `/TTS` 的群消息，以及 C2C 私聊消息，进入 `AgentService`。
-- 模型：通过 DeepSeek 的 OpenAI 兼容 `chat/completions` 接口调用。
+- 模型：通过 DeepSeek 的 OpenAI 兼容 `chat/completions` 接口调用，默认使用 `deepseek-v4-pro`，文本对话、会话摘要和图片理解共用 `deepseek.model` 配置。
 - 会话：群聊按 `qqbot:<appId>:group:<groupOpenid>:user:<userOpenid>` 隔离到群成员，私聊使用 `qqbot:<appId>:user:<userOpenid>`；缺少成员标识的旧格式群 @ 消息兼容群级会话。历史保存在内存中，空闲 30 分钟后清理，使用 token 预算保留近期消息，较早消息会压缩为滚动摘要，最多维护 1000 个会话。
 
 ## 配置
@@ -27,7 +27,6 @@ Agent 工具采用注册表模式。每个工具提供名称、说明、JSON Sch
 
 当前工具：
 
-- `music_search`：复用 `MusicService` 搜索 QQ 音乐或网易云音乐。
 - `text_to_speech`：调用 MiniMax 生成 MP3，交给 QQ 转存后发送到当前群，最多接受 500 个字符；支持按官方音色名称、ID 或自然描述选择音色。
 - `web_search`：按 `src/config/configuration.ts` 中的 Provider 顺序搜索互联网，Tavily 失败时回退 DeepSeek Search。
 
@@ -47,4 +46,4 @@ QQ Webhook 在验签并接受事件后返回 HTTP `200` 和 `{ "op": 12 }`。`Bo
 
 ## 图片消息
 
-QQ 消息中的 `attachments` 图片会先交给独立的图片理解 provider，再把图片描述作为不可信参考文本交给现有 Agent。图片理解与文本 Agent 共用 `DEEPSEEK_API_KEY`；非敏感地址、模型和超时位于 `src/config/configuration.ts`，默认模型为 `deepseek-flash`。图片 URL 只在处理当前消息时使用，不会写入会话记忆。图片理解暂时失败时，如果消息包含文字，Agent 会继续处理文字并明确忽略不可用的图片参考。每条消息最多处理 4 张 HTTPS 图片。
+QQ 消息中的 `attachments` 图片会先交给独立的图片理解 provider，再把图片描述作为不可信参考文本交给现有 Agent。图片理解与文本 Agent 共用 `DEEPSEEK_API_KEY`；非敏感地址、模型和超时位于 `src/config/configuration.ts`，默认模型为 `deepseek-v4-pro`。图片 URL 只在处理当前消息时使用，不会写入会话记忆。图片理解暂时失败时，如果消息包含文字，Agent 会继续处理文字并明确忽略不可用的图片参考。每条消息最多处理 4 张 HTTPS 图片。

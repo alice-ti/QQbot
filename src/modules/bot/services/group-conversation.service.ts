@@ -39,4 +39,8 @@ export class GroupConversationService {
     }
     return true;
   }
+
+  stop(groupOpenid: string, userOpenid: string | undefined): void {
+    this.activeMembers.delete(JSON.stringify([groupOpenid, userOpenid]));
+  }
 }

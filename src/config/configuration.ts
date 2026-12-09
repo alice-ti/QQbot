@@ -6,13 +6,16 @@ export default () => ({
   qq: {
     appId: process.env.QQ_APPID ?? '',
     secret: process.env.QQ_SECRET ?? '',
-    groupFollowUpMs: 120_000,
+    groupFollowUpMs: 300_000,
     maxActiveMembers: 1_000,
     messageChunkSize: 1_000,
     replyContinuationTtlMs: 30 * 60 * 1_000,
     maxReplyContinuations: 1_000,
     apiTimeoutMs: 15_000,
     uploadTimeoutMs: 30_000,
+    userRateLimitMax: 6,
+    userRateLimitWindowMs: 60_000,
+    taskTimeoutMs: 120_000,
   },
   agent: {
     maxToolRounds: 4,
@@ -29,11 +32,13 @@ export default () => ({
   deepseek: {
     apiKey: process.env.DEEPSEEK_API_KEY ?? '',
     baseUrl: 'https://api.deepseek.com',
-    model: 'deepseek-flash',
+    model: 'deepseek-v4-pro',
     timeoutMs: 30_000,
   },
   tts: {
     apiKey: process.env.MINIMAX_API_KEY ?? '',
+    httpRateLimitMax: 6,
+    httpRateLimitWindowMs: 60_000,
     baseUrl: 'https://api.minimax.cn',
     model: 'speech-2.8-turbo',
     voiceId: 'female-shaonv',

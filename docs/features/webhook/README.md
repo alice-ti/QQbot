@@ -40,7 +40,7 @@ QQ 使用 `op: 13` 验证回调地址。请求示例：
 { "op": 12 }
 ```
 
-重复事件和暂不处理的事件类型同样返回 ACK。格式错误的事件返回 400。固定命令和 Agent 都在后台执行，通过 QQ 消息 API 回复，不占用 HTTP 回调响应时间。
+重复事件和暂不处理的事件类型同样返回 ACK。格式错误的事件返回 400。按用户限频拒绝的事件也返回 ACK，不启动 Agent 或语音服务，首次超限在后台发送等待提示。`/STOP` 的取消动作在接收时立即执行，确认回复仍在后台发送；其他固定命令和 Agent 也在后台执行，通过 QQ 消息 API 回复，不占用 HTTP 回调响应时间。
 
 支持 `GROUP_AT_MESSAGE_CREATE`、`GROUP_MESSAGE_CREATE` 和 `C2C_MESSAGE_CREATE`。群全量消息先按发言成员检查 @ 唤醒及续聊窗口，不满足规则时只 ACK；私聊校验 `author.user_openid` 后调用独立单聊回复接口。规则和 QQ 平台配置见 [群聊续聊与私聊](../bot/conversations.md)。
 

@@ -2,6 +2,7 @@ import { HttpService } from '@nestjs/axios';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { firstValueFrom } from 'rxjs';
+import { throwIfAborted } from '../../../common/cancellation.js';
 import type {
   WebSearchProvider,
   WebSearchRequest,
@@ -53,6 +54,7 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
   }
 
   async search(request: WebSearchRequest): Promise<WebSearchResult[]> {
+    throwIfAborted(request.signal);
     if (!this.apiKey) {
       throw new Error('DEEPSEEK_API_KEY is not configured');
     }
@@ -71,6 +73,7 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
           },
           {
             timeout: this.timeoutMs,
+            ...(request.signal ? { signal: request.signal } : {}),
             headers: {
               Authorization: `Bearer ${this.apiKey}`,
               'Content-Type': 'application/json',
@@ -78,11 +81,13 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
           },
         ),
       );
+      throwIfAborted(request.signal);
 
       return (response.data?.results ?? [])
         .map((result) => this.normalizeResult(result))
         .filter((result): result is WebSearchResult => result !== undefined);
     } catch (error) {
+      throwIfAborted(request.signal);
       this.logger.warn(
         `DeepSeek search failed: ${
           error instanceof Error ? error.message : 'unknown error'

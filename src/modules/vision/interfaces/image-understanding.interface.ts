@@ -4,5 +4,9 @@ export interface ImageInput {
 }
 
 export interface ImageUnderstandingProvider {
-  describe(images: ImageInput[], userPrompt?: string): Promise<string>;
+  describe(
+    images: ImageInput[],
+    userPrompt?: string,
+    signal?: AbortSignal,
+  ): Promise<string>;
 }

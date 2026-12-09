@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { throwIfAborted } from '../../common/cancellation.js';
 import { DeepSeekSearchProvider } from './providers/deepseek-search.provider.js';
 import { TavilySearchProvider } from './providers/tavily-search.provider.js';
 import type {
@@ -32,6 +33,7 @@ export class WebSearchService {
   }
 
   async search(request: WebSearchRequest): Promise<WebSearchResponse> {
+    throwIfAborted(request.signal);
     if (!this.enabled) {
       return {
         fallbackUsed: false,
@@ -44,6 +46,7 @@ export class WebSearchService {
     let emptyResultProvider: string | undefined;
     let lastError: string | undefined;
     for (const providerName of this.providerOrder) {
+      throwIfAborted(request.signal);
       const provider = this.providers.get(providerName);
       if (!provider || !provider.isConfigured()) {
         continue;
@@ -51,6 +54,7 @@ export class WebSearchService {
       attemptedProvider ??= providerName;
       try {
         const results = await provider.search(request);
+        throwIfAborted(request.signal);
         if (results.length === 0) {
           emptyResultProvider = providerName;
           continue;
@@ -61,6 +65,7 @@ export class WebSearchService {
           results,
         };
       } catch (error) {
+        throwIfAborted(request.signal);
         lastError = error instanceof Error ? error.message : 'unknown error';
         this.logger.warn(`Search provider ${providerName} failed; trying next`);
       }

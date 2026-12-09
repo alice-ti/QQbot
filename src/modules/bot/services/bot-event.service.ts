@@ -3,7 +3,9 @@ import type { OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
+import { throwIfAborted } from '../../../common/cancellation.js';
 import { AgentService } from '../../agent/agent.service.js';
+import { RequestRateLimitService } from '../../rate-limit/request-rate-limit.service.js';
 import type { ImageInput } from '../../vision/interfaces/image-understanding.interface.js';
 import { BotCommand } from '../constants/commands.js';
 import { C2cMessageDto, GroupMessageDto } from '../dto/bot-event.dto.js';
@@ -13,6 +15,7 @@ import type { CommandHandler } from '../interfaces/command-handler.interface.js'
 import { BotService } from './bot.service.js';
 import { GroupConversationService } from './group-conversation.service.js';
 import { ReplyDeliveryService } from './reply-delivery.service.js';
+import { ConversationTaskService } from './conversation-task.service.js';
 import {
   DEFAULT_QQ_MESSAGE_CHUNK_SIZE,
   splitMessageContent,
@@ -39,9 +42,9 @@ export class BotEventService implements OnModuleDestroy {
   private readonly commandHandlers: Map<string, CommandHandler>;
   private readonly processedMessages = new Set<string>();
   private readonly pendingMessages = new Set<string>();
-  private readonly tasks = new Set<Promise<void>>();
-  private readonly conversationTasks = new Map<string, Promise<void>>();
   private readonly messageChunkSize: number;
+  private readonly userRateLimitMax: number;
+  private readonly userRateLimitWindowMs: number;
 
   constructor(
     private readonly botService: BotService,
@@ -50,6 +53,8 @@ export class BotEventService implements OnModuleDestroy {
     private readonly replyDelivery: ReplyDeliveryService,
     configService: ConfigService,
     ttsHandler: TTSCommandHandler,
+    private readonly rateLimit: RequestRateLimitService,
+    private readonly conversationTasks: ConversationTaskService,
   ) {
     this.commandHandlers = new Map<BotCommand, CommandHandler>([
       [BotCommand.TTS, ttsHandler],
@@ -62,6 +67,22 @@ export class BotEventService implements OnModuleDestroy {
       this.messageChunkSize < 64
     ) {
       throw new Error('qq.messageChunkSize must be an integer of at least 64');
+    }
+    this.userRateLimitMax =
+      configService.get<number>('qq.userRateLimitMax') ?? 6;
+    this.userRateLimitWindowMs =
+      configService.get<number>('qq.userRateLimitWindowMs') ?? 60_000;
+    if (
+      !Number.isSafeInteger(this.userRateLimitMax) ||
+      this.userRateLimitMax < 0
+    ) {
+      throw new Error('qq.userRateLimitMax must be a non-negative integer');
+    }
+    if (
+      !Number.isSafeInteger(this.userRateLimitWindowMs) ||
+      this.userRateLimitWindowMs <= 0
+    ) {
+      throw new Error('qq.userRateLimitWindowMs must be a positive integer');
     }
   }
 
@@ -81,8 +102,11 @@ export class BotEventService implements OnModuleDestroy {
       return;
     }
 
+    const conversationKey = this.getConversationKey(message);
+    const isStop = message.content.trim().toUpperCase() === '/STOP';
     if (
       message.scope === 'group' &&
+      !(isStop && this.conversationTasks.has(conversationKey)) &&
       !this.groupConversations.accept(
         message.peerId,
         message.userOpenid,
@@ -92,41 +116,82 @@ export class BotEventService implements OnModuleDestroy {
       return;
     }
 
+    if (isStop) {
+      this.conversationTasks.stop(conversationKey);
+      this.replyDelivery.clear(conversationKey);
+      if (message.scope === 'group') {
+        this.groupConversations.stop(message.peerId, message.userOpenid);
+      }
+    }
+
+    // Group and private openids use separate namespaces. Within a namespace,
+    // the same author shares a budget across conversations and groups.
+    const rateKey = JSON.stringify([
+      isStop ? 'qq-stop' : 'qq-user',
+      message.scope,
+      message.userOpenid ?? message.peerId,
+    ]);
+    const admission = this.rateLimit.consume(
+      rateKey,
+      isStop ? 3 : this.userRateLimitMax,
+      this.userRateLimitWindowMs,
+    );
+    if (!admission.allowed) {
+      this.markProcessed(messageKey);
+      // STOP always takes effect. Its separate limit only suppresses repeated
+      // confirmations; normal excess messages receive one notice per window.
+      if (!isStop && admission.notify) {
+        void this.conversationTasks
+          .enqueue(`rate-limit-notice:${messageKey}`, ({ signal }) =>
+            this.sendControlReply(
+              message,
+              `消息太频繁，请约 ${Math.ceil(admission.retryAfterMs / 1000)} 秒后再试。发送 /STOP 仍可停止当前任务。`,
+              signal,
+            ),
+          )
+          .then((result) => {
+            if (result.status === 'failed' || result.status === 'timed-out') {
+              this.logger.warn('QQ rate-limit notice delivery failed');
+            }
+          });
+      }
+      return;
+    }
+
     this.pendingMessages.add(messageKey);
-    const conversationKey = this.getConversationKey(message);
-    const previousTask = this.conversationTasks.get(conversationKey);
-    // 下一轮事件循环才执行业务，保证所有命令及 Agent 都不阻塞 HTTP ACK。
-    const task = new Promise<void>((resolve) => setImmediate(resolve))
-      // 同一个会话按接收顺序执行，确保后续消息读取到上一轮上下文。
-      .then(() => previousTask)
-      .then(() => this.handleMessage(message))
-      .then(() => {
-        this.processedMessages.add(messageKey);
-        if (this.processedMessages.size > 1000) {
-          this.processedMessages.delete(
-            this.processedMessages.values().next().value,
-          );
+    void this.conversationTasks
+      .enqueue(conversationKey, ({ signal }) =>
+        this.handleMessage(message, signal),
+      )
+      .then((result) => {
+        if (result.status !== 'failed') {
+          this.markProcessed(messageKey);
+          if (result.status === 'timed-out') {
+            this.logger.warn(`QQ message handling timed out: ${message.id}`);
+          }
+          return;
         }
-      })
-      .catch((error: unknown) => {
         this.logger.error(
           `QQ message handling failed: ${message.id}`,
-          error instanceof Error ? error.stack : undefined,
+          result.error instanceof Error ? result.error.stack : undefined,
         );
       })
       .finally(() => {
         this.pendingMessages.delete(messageKey);
-        this.tasks.delete(task);
-        if (this.conversationTasks.get(conversationKey) === task) {
-          this.conversationTasks.delete(conversationKey);
-        }
       });
-    this.tasks.add(task);
-    this.conversationTasks.set(conversationKey, task);
   }
 
   async onModuleDestroy(): Promise<void> {
-    await Promise.all(this.tasks);
+    await this.conversationTasks.drain();
+  }
+
+  private markProcessed(messageKey: string): void {
+    this.processedMessages.add(messageKey);
+    if (this.processedMessages.size > 1000) {
+      this.processedMessages.delete(
+        this.processedMessages.values().next().value,
+      );
+    }
   }
 
   private parseMessage(
@@ -231,10 +296,44 @@ export class BotEventService implements OnModuleDestroy {
       }));
   }
 
-  private async handleMessage(message: BotMessage): Promise<void> {
+  private async handleMessage(
+    message: BotMessage,
+    signal: AbortSignal,
+  ): Promise<void> {
+    throwIfAborted(signal);
     const { id, peerId, userOpenid, content, images } = message;
     const conversationKey = this.getConversationKey(message);
     const normalizedContent = content.trim().toUpperCase();
+    if (normalizedContent === '/HELP') {
+      await this.sendControlReply(
+        message,
+        [
+          '机器人使用帮助',
+          '聊天 / 识图：发送文字或图片；群聊先 @机器人，唤醒后可短时间免 @ 续聊。',
+          '搜索：直接说“搜索……”。',
+          '/HELP：查看帮助',
+          '/STOP：停止当前任务和排队消息，清除待续发内容，结束本人的群聊续聊；保留会话记忆。',
+          '/NEW 或 /CLEAR：清空当前会话记忆',
+          '/MORE：继续查看长回复',
+          ...(message.scope === 'group'
+            ? ['/TTS 文本：将文字转为语音（仅群聊）']
+            : ['私聊暂不支持语音回复。']),
+          '群聊停止后可再次 @机器人；私聊发送新消息即可继续。',
+        ].join('\n'),
+        signal,
+      );
+      return;
+    }
+    if (normalizedContent === '/STOP') {
+      await this.sendControlReply(
+        message,
+        message.scope === 'group'
+          ? '已停止当前任务和排队消息，清除待续发内容，并结束本人的免 @ 续聊。再次 @我即可继续；会话记忆已保留。'
+          : '已停止当前任务和排队消息，并清除待续发内容。发送新消息即可继续；会话记忆已保留。',
+        signal,
+      );
+      return;
+    }
     if (normalizedContent === '/NEW' || normalizedContent === '/CLEAR') {
       this.replyDelivery.clear(conversationKey);
       this.agentService.clearSession(
@@ -244,18 +343,26 @@ export class BotEventService implements OnModuleDestroy {
       );
       const resetReply = '已清空当前会话记忆，接下来会从新的对话开始。';
       if (message.scope === 'user') {
-        await this.botService.sendPrivateMessage(peerId, {
-          msg_type: MsgType.Markdown,
-          markdown: { content: resetReply },
-          msg_id: id,
-        });
+        await this.botService.sendPrivateMessage(
+          peerId,
+          {
+            msg_type: MsgType.Markdown,
+            markdown: { content: resetReply },
+            msg_id: id,
+          },
+          signal,
+        );
       } else {
-        await this.botService.sendMessage(peerId, {
-          msg_type: MsgType.Markdown,
-          markdown: { content: resetReply },
-          msg_id: id,
-          msg_seq: 1,
-        });
+        await this.botService.sendMessage(
+          peerId,
+          {
+            msg_type: MsgType.Markdown,
+            markdown: { content: resetReply },
+            msg_id: id,
+            msg_seq: 1,
+          },
+          signal,
+        );
       }
       return;
     }
@@ -269,7 +376,7 @@ export class BotEventService implements OnModuleDestroy {
       } else if (!this.replyDelivery.has(conversationKey)) {
         this.queueReply(conversationKey, '当前没有待发送的剩余内容。');
       }
-      await this.sendQueuedReply(message, conversationKey);
+      await this.sendQueuedReply(message, conversationKey, 0, signal);
       return;
     }
 
@@ -279,10 +386,12 @@ export class BotEventService implements OnModuleDestroy {
         content,
         userOpenid,
         messageId: id,
+        signal,
         ...(images.length > 0 ? { images } : {}),
       });
+      throwIfAborted(signal);
       this.queueReply(conversationKey, reply);
-      await this.sendQueuedReply(message, conversationKey);
+      await this.sendQueuedReply(message, conversationKey, 0, signal);
       return;
     }
 
@@ -296,7 +405,12 @@ export class BotEventService implements OnModuleDestroy {
     });
     const handler = command && this.commandHandlers.get(command);
     if (handler) {
-      await handler.handle({ content, groupOpenid: peerId, messageId: id });
+      await handler.handle({
+        content,
+        groupOpenid: peerId,
+        messageId: id,
+        signal,
+      });
       return;
     }
 
@@ -306,7 +420,9 @@ export class BotEventService implements OnModuleDestroy {
       const referencedContent = await this.botService.getGroupMessageContent(
         peerId,
         message.referenceMessageId,
+        signal,
       );
+      throwIfAborted(signal);
       if (referencedContent) {
         agentContent = [
           '[引用的历史消息]',
@@ -322,8 +438,10 @@ export class BotEventService implements OnModuleDestroy {
       groupOpenid: peerId,
       messageId: id,
       userOpenid,
+      signal,
       ...(images.length > 0 ? { images } : {}),
       sendTts: (text, voiceId) => {
+        throwIfAborted(signal);
         // Reserve two slots for text and, if needed, the continuation hint.
         if (messageSequence >= GROUP_REPLY_LIMIT - 2) {
           return Promise.reject(new Error('当前消息的语音回复次数已达上限。'));
@@ -337,11 +455,37 @@ export class BotEventService implements OnModuleDestroy {
             msg_seq: ++messageSequence,
           },
           voiceId,
+          signal,
         );
       },
     });
+    throwIfAborted(signal);
     this.queueReply(conversationKey, reply);
-    await this.sendQueuedReply(message, conversationKey, messageSequence);
+    await this.sendQueuedReply(
+      message,
+      conversationKey,
+      messageSequence,
+      signal,
+    );
+  }
+
+  private async sendControlReply(
+    message: BotMessage,
+    content: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    throwIfAborted(signal);
+    const body = {
+      content,
+      msg_type: MsgType.Text,
+      msg_id: message.id,
+      msg_seq: 1,
+    };
+    if (message.scope === 'group') {
+      await this.botService.sendMessage(message.peerId, body, signal);
+    } else {
+      await this.botService.sendPrivateMessage(message.peerId, body, signal);
+    }
   }
 
   private getConversationKey(message: BotMessage): string {
@@ -359,6 +503,7 @@ export class BotEventService implements OnModuleDestroy {
     message: BotMessage,
     conversationKey: string,
     initialSequence = 0,
+    signal?: AbortSignal,
   ): Promise<void> {
     let sequence = initialSequence;
     const canContinue = message.scope === 'user' || !!message.userOpenid;
@@ -369,6 +514,7 @@ export class BotEventService implements OnModuleDestroy {
         conversationKey,
         limit - initialSequence,
         async (content, plainText) => {
+          throwIfAborted(signal);
           const body = {
             ...(plainText
               ? { msg_type: MsgType.Text, content }
@@ -377,14 +523,19 @@ export class BotEventService implements OnModuleDestroy {
             msg_seq: ++sequence,
           };
           if (message.scope === 'group') {
-            await this.botService.sendMessage(message.peerId, body);
+            await this.botService.sendMessage(message.peerId, body, signal);
           } else {
-            await this.botService.sendPrivateMessage(message.peerId, body);
+            await this.botService.sendPrivateMessage(
+              message.peerId,
+              body,
+              signal,
+            );
           }
         },
         canContinue,
       );
     } catch (error: unknown) {
+      throwIfAborted(signal);
       // Keep unsent content for /MORE, and finish this accepted event. Replaying
       // the Agent could repeat tools and restart msg_seq after a partial reply.
       this.logger.error(
@@ -392,7 +543,9 @@ export class BotEventService implements OnModuleDestroy {
         error instanceof Error ? error.stack : undefined,
       );
     } finally {
-      if (!canContinue) this.replyDelivery.clear(conversationKey);
+      if (!canContinue && !signal?.aborted) {
+        this.replyDelivery.clear(conversationKey);
+      }
     }
   }
 }

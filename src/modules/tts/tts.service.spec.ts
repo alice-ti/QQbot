@@ -1,14 +1,17 @@
 import { jest } from '@jest/globals';
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { of, throwError } from 'rxjs';
+import { Observable, of, Subject, throwError } from 'rxjs';
 import { TtsService } from './tts.service.js';
 
 describe('TtsService', () => {
   let response: unknown;
   let transportError: Error | undefined;
-  const post = jest.fn(() =>
-    transportError ? throwError(() => transportError) : of({ data: response }),
+  const post = jest.fn<(...args: unknown[]) => Observable<{ data: unknown }>>(
+    () =>
+      transportError
+        ? throwError(() => transportError)
+        : of({ data: response }),
   );
 
   const createService = (key = 'test-minimax-key') =>
@@ -88,6 +91,103 @@ describe('TtsService', () => {
       expect.objectContaining({ output_format: 'hex' }),
       expect.any(Object),
     );
+  });
+
+  it.each(['url', 'hex'] as const)(
+    'forwards cancellation only as HTTP options for %s synthesis',
+    async (format) => {
+      const controller = new AbortController();
+      response = {
+        base_resp: { status_code: 0 },
+        data: {
+          status: 2,
+          audio:
+            format === 'hex' ? '494433' : 'https://audio.example.com/a.mp3',
+        },
+      };
+      const service = createService();
+      if (format === 'url') {
+        await service.createAudioUrl(
+          'hello',
+          'custom-voice',
+          controller.signal,
+        );
+      } else {
+        await service.textToSpeech('hello', 'custom-voice', controller.signal);
+      }
+
+      expect(post.mock.calls[0][1]).not.toHaveProperty('signal');
+      expect(post.mock.calls[0][1]).toEqual(
+        expect.objectContaining({
+          voice_setting: expect.objectContaining({ voice_id: 'custom-voice' }),
+        }),
+      );
+      expect(post.mock.calls[0][2]).toEqual(
+        expect.objectContaining({ signal: controller.signal }),
+      );
+    },
+  );
+
+  it('rejects a pre-cancelled request with its original reason before making an HTTP request', async () => {
+    const controller = new AbortController();
+    const reason = new DOMException('Task timed out', 'TimeoutError');
+    controller.abort(reason);
+
+    await expect(
+      createService().createAudioUrl('hello', undefined, controller.signal),
+    ).rejects.toBe(reason);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('lets the native HTTP cancellation reject without converting it to a gateway error', async () => {
+    const controller = new AbortController();
+    const reason = new DOMException('Conversation stopped', 'AbortError');
+    let subscribed = false;
+    post.mockImplementationOnce((_url, _body, options) => {
+      const { signal } = options as { signal: AbortSignal };
+      return new Observable<{ data: unknown }>((subscriber) => {
+        subscribed = true;
+        const abort = () =>
+          subscriber.error(new Error('HTTP request cancelled'));
+        signal.addEventListener('abort', abort, { once: true });
+        return () => signal.removeEventListener('abort', abort);
+      });
+    });
+    const result = createService().createAudioUrl(
+      'hello',
+      undefined,
+      controller.signal,
+    );
+    const cancelled = expect(result).rejects.toBe(reason);
+    expect(subscribed).toBe(true);
+    controller.abort(reason);
+    await cancelled;
+    expect(Logger.prototype.error).not.toHaveBeenCalled();
+    expect(Logger.prototype.warn).not.toHaveBeenCalled();
+  });
+
+  it('discards a provider response that arrives after cancellation', async () => {
+    const controller = new AbortController();
+    const reason = new DOMException('Conversation stopped', 'AbortError');
+    const lateResponse = new Subject<{ data: unknown }>();
+    post.mockReturnValueOnce(lateResponse);
+    const result = createService().textToSpeech(
+      'hello',
+      undefined,
+      controller.signal,
+    );
+    const cancelled = expect(result).rejects.toBe(reason);
+    controller.abort(reason);
+    lateResponse.next({
+      data: {
+        base_resp: { status_code: 0 },
+        data: { status: 2, audio: '494433' },
+      },
+    });
+
+    await cancelled;
+    expect(Logger.prototype.error).not.toHaveBeenCalled();
+    expect(Logger.prototype.warn).not.toHaveBeenCalled();
   });
 
   it('starts without a key but rejects synthesis without making a network request', async () => {

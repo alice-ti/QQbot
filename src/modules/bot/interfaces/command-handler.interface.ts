@@ -3,5 +3,6 @@ export interface CommandHandler {
     content: string;
     groupOpenid: string;
     messageId: string;
+    signal?: AbortSignal;
   }): Promise<void>;
 }

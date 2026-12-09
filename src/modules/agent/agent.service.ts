@@ -4,6 +4,7 @@ import { ConversationMemoryService } from './memory/conversation-memory.service.
 import { AgentToolRegistryService } from './agent-tool-registry.service.js';
 import { ConversationContextService } from './context/conversation-context.service.js';
 import { AgentUsageLogger } from './context/agent-usage-logger.service.js';
+import { throwIfAborted } from '../../common/cancellation.js';
 import type {
   AgentMessage,
   AgentProvider,
@@ -24,6 +25,7 @@ export type AgentRequest = AgentSession & {
   messageId: string;
   images?: ImageInput[];
   sendTts?: (text: string, voiceId?: string) => Promise<void>;
+  signal?: AbortSignal;
 };
 
 @Injectable()
@@ -60,13 +62,16 @@ export class AgentService {
   async reply(request: AgentRequest): Promise<string> {
     const sessionKey = this.getSessionKey(request);
     try {
+      throwIfAborted(request.signal);
       const userContent = await this.buildUserContent(request);
+      throwIfAborted(request.signal);
       const context: AgentToolContext = {
         sessionKey,
         groupOpenid: request.groupOpenid,
         messageId: request.messageId,
         userOpenid: request.userOpenid,
         sendTts: request.sendTts,
+        signal: request.signal,
       };
       const userMessage: AgentMessage = {
         role: 'user',
@@ -81,10 +86,13 @@ export class AgentService {
         },
         userMessage,
         tools,
+        request.signal,
       );
+      throwIfAborted(request.signal);
       let messages: AgentMessage[] = prepared.messages;
 
       for (let round = 0; round < this.maxToolRounds; round += 1) {
+        throwIfAborted(request.signal);
         const runtimeContext = this.contextService.fitRuntimeMessages(
           messages,
           tools,
@@ -93,7 +101,9 @@ export class AgentService {
         const startedAt = Date.now();
         const completion = await this.provider.complete(messages, tools, {
           maxTokens: this.outputTokenLimit,
+          ...(request.signal ? { signal: request.signal } : {}),
         });
+        throwIfAborted(request.signal);
         this.usageLogger.log({
           event: 'agent.completion.usage',
           sessionKey,
@@ -116,6 +126,7 @@ export class AgentService {
           if (!content) {
             throw new Error('Agent returned an empty message');
           }
+          throwIfAborted(request.signal);
           this.memory.append(sessionKey, userMessage, {
             role: 'assistant',
             content,
@@ -124,6 +135,7 @@ export class AgentService {
         }
 
         for (const toolCall of assistantMessage.tool_calls) {
+          throwIfAborted(request.signal);
           let args: unknown = {};
           try {
             args = JSON.parse(toolCall.function.arguments || '{}');
@@ -135,6 +147,7 @@ export class AgentService {
             args,
             context,
           );
+          throwIfAborted(request.signal);
           messages.push({
             role: 'tool',
             content: result.content,
@@ -146,6 +159,8 @@ export class AgentService {
 
       throw new Error('Agent exceeded the tool call limit');
     } catch (error) {
+      throwIfAborted(request.signal);
+      if (error instanceof Error && error.name === 'AbortError') throw error;
       this.logger.error(
         `Agent reply failed for ${sessionKey}`,
         error instanceof Error ? error.stack : undefined,
@@ -161,6 +176,7 @@ export class AgentService {
   }
 
   private async buildUserContent(request: AgentRequest): Promise<string> {
+    throwIfAborted(request.signal);
     const text = request.content.trim();
     if (!request.images?.length) {
       return text;
@@ -174,8 +190,11 @@ export class AgentService {
       description = await this.imageUnderstanding.describe(
         request.images,
         text,
+        request.signal,
       );
+      throwIfAborted(request.signal);
     } catch (error: unknown) {
+      throwIfAborted(request.signal);
       this.logger.warn(
         `Image understanding unavailable: ${
           error instanceof Error ? error.message : 'unknown error'

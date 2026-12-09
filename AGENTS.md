@@ -7,7 +7,7 @@
 ## 项目基线
 
 - 项目是基于 NestJS 12 的 QQ 机器人服务。
-- 使用 Node.js `>=20.19.0`、pnpm、TypeScript 和 ESM。
+- 使用 Node.js `^22.22.3 || ^24.15.0 || >=26.0.0`、pnpm、TypeScript 和 ESM；建议 Node.js 24 LTS `>=24.15.0`。
 - TypeScript 使用 `NodeNext` 模块解析；源码中的本地相对导入必须带 `.js` 后缀。
 - 生产构建产物位于 `dist/`，不要直接编辑生成文件。
 - 当前应用使用全局前缀 `/api`，静态上传资源使用 `/uploads`。已有接口路径和响应行为属于兼容边界，修改前需要同步更新文档和测试。
@@ -16,8 +16,8 @@
 
 - `src/app.module.ts`：根模块、全局配置、静态资源和全局中间件。
 - `src/modules/bot/`：QQ 事件去重、后台任务、命令分发和机器人编排。
-- `src/modules/`：按能力拆分的业务模块，例如 TTS 和音乐。
-- `src/modules/agent/`、`src/modules/tts/`、`src/modules/music/`：对话编排、MiniMax 语音合成和音乐能力。
+- `src/modules/`：按能力拆分的业务模块，例如 TTS 和联网搜索。
+- `src/modules/agent/`、`src/modules/tts/`、`src/modules/search/`：对话编排、MiniMax 语音合成和联网搜索能力。
 - `src/modules/webhook/`：QQ Webhook 接口、地址验证、请求签名校验和 ACK。
 - `test/`：端到端测试；单元测试与被测源文件放在同一目录。
 - `docs/`：架构、接口和运维等详细文档；业务代码说明统一放在 `docs/features/<feature>/`。
@@ -40,7 +40,7 @@
 
 - HTTP 请求统一优先使用 `@nestjs/axios` 提供的 `HttpService`，通过 `firstValueFrom` 转换 Observable。
 - 不要阻塞事件循环；文件、网络和子进程操作使用异步 API，或明确说明同步调用的边界。
-- 处理 QQ、音乐平台、DeepSeek、MiniMax 等外部服务时，隔离平台响应类型，不要把第三方响应对象直接暴露为公共接口契约。
+- 处理 QQ、DeepSeek、MiniMax、Tavily 等外部服务时，隔离平台响应类型，不要把第三方响应对象直接暴露为公共接口契约。
 - 启动阶段的外部请求必须捕获失败，不能因为远端暂时不可用导致 Nest 进程崩溃。
 
 ## ESM 与 TypeScript
@@ -63,7 +63,7 @@
   pnpm test:e2e --runInBand
   ```
 
-- 单元测试不得访问真实 QQ、音乐平台、DeepSeek、MiniMax 或其他外部网络；使用 provider/service mock 验证业务行为。
+- 单元测试不得访问真实 QQ、DeepSeek、MiniMax、Tavily 或其他外部网络；使用 provider/service mock 验证业务行为。
 - e2e 测试结束后关闭 Nest application，避免测试进程和端口泄漏。
 - 新增或修改业务分支时补充有意义的测试；不要只为覆盖率复制实现细节。
 

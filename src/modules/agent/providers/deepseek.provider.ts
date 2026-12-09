@@ -2,6 +2,7 @@ import { HttpService } from '@nestjs/axios';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { firstValueFrom } from 'rxjs';
+import { throwIfAborted } from '../../../common/cancellation.js';
 import type {
   AgentCompletionOptions,
   AgentCompletion,
@@ -57,6 +58,7 @@ export class DeepSeekProvider implements AgentProvider {
     tools: AgentToolDefinition[],
     options?: AgentCompletionOptions,
   ): Promise<AgentCompletion> {
+    throwIfAborted(options?.signal);
     if (!this.apiKey) {
       throw new Error('DEEPSEEK_API_KEY is not configured');
     }
@@ -82,6 +84,7 @@ export class DeepSeekProvider implements AgentProvider {
           },
           {
             timeout: this.timeoutMs,
+            ...(options?.signal ? { signal: options.signal } : {}),
             headers: {
               Authorization: `Bearer ${this.apiKey}`,
               'Content-Type': 'application/json',
@@ -90,6 +93,7 @@ export class DeepSeekProvider implements AgentProvider {
         ),
       );
 
+      throwIfAborted(options?.signal);
       const choice = response.data?.choices?.[0];
       if (!choice?.message) {
         throw new Error('DeepSeek returned an empty response');
@@ -109,6 +113,7 @@ export class DeepSeekProvider implements AgentProvider {
           : undefined,
       };
     } catch (error) {
+      throwIfAborted(options?.signal);
       this.logger.error(
         'DeepSeek request failed',
         error instanceof Error ? error.stack : undefined,

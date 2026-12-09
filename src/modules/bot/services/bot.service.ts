@@ -7,6 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
+import { runWithAbort, throwIfAborted } from '../../../common/cancellation.js';
 
 import type { BaseMessage } from '../dto/bot.message.dto.js';
 import { TtsService } from '../../tts/tts.service.js';
@@ -85,29 +86,35 @@ export class BotService implements OnModuleInit {
   async sendMessage(
     groupOpenid: string,
     content: BaseMessage,
+    signal?: AbortSignal,
   ): Promise<QqMessageResponse> {
-    return this.postMessage('groups', groupOpenid, content);
+    return this.postMessage('groups', groupOpenid, content, signal);
   }
 
   async sendPrivateMessage(
     userOpenid: string,
     content: BaseMessage,
+    signal?: AbortSignal,
   ): Promise<QqMessageResponse> {
-    return this.postMessage('users', userOpenid, content);
+    return this.postMessage('users', userOpenid, content, signal);
   }
 
   async getGroupMessageContent(
     groupOpenid: string,
     messageId: string,
+    signal?: AbortSignal,
   ): Promise<string | undefined> {
     try {
+      throwIfAborted(signal);
       if (!this.accessToken || Date.now() >= this.tokenExpireTime) {
-        await this.getAccessToken();
+        await runWithAbort(() => this.getAccessToken(), signal);
       }
+      throwIfAborted(signal);
       const response = await firstValueFrom(
         this.httpService.get<QqGroupMessageResponse>(
           `https://api.sgroup.qq.com/v2/groups/${encodeURIComponent(groupOpenid)}/messages/${encodeURIComponent(messageId)}`,
           {
+            ...(signal ? { signal } : {}),
             timeout: this.configService.get<number>('qq.apiTimeoutMs'),
             headers: {
               Authorization: `QQBot ${this.accessToken}`,
@@ -121,6 +128,7 @@ export class BotService implements OnModuleInit {
         ? content.trim()
         : undefined;
     } catch (error) {
+      throwIfAborted(signal);
       this.logger.warn(
         `Failed to read quoted QQ group message: ${messageId}`,
         error instanceof Error ? error.message : undefined,
@@ -133,10 +141,13 @@ export class BotService implements OnModuleInit {
     scope: 'groups' | 'users',
     peerId: string,
     content: BaseMessage,
+    signal?: AbortSignal,
   ): Promise<QqMessageResponse> {
+    throwIfAborted(signal);
     if (!this.accessToken || Date.now() >= this.tokenExpireTime) {
-      await this.getAccessToken();
+      await runWithAbort(() => this.getAccessToken(), signal);
     }
+    throwIfAborted(signal);
 
     try {
       const response = await firstValueFrom(
@@ -144,6 +155,7 @@ export class BotService implements OnModuleInit {
           `https://api.sgroup.qq.com/v2/${scope}/${encodeURIComponent(peerId)}/messages`,
           content,
           {
+            ...(signal ? { signal } : {}),
             timeout: this.configService.get<number>('qq.apiTimeoutMs'),
             headers: {
               Authorization: `QQBot ${this.accessToken}`,
@@ -153,6 +165,7 @@ export class BotService implements OnModuleInit {
       );
       return response.data;
     } catch (error) {
+      throwIfAborted(signal);
       this.logger.error(
         `发送${scope === 'groups' ? '群聊' : '私聊'}消息失败`,
         error instanceof Error ? error.stack : undefined,
@@ -165,29 +178,40 @@ export class BotService implements OnModuleInit {
     groupOpenid: string,
     message: BaseMessage,
     voiceId?: string,
+    signal?: AbortSignal,
   ): Promise<void> {
     const audioUrl = await this.ttsService.createAudioUrl(
       message.content,
       voiceId,
+      signal,
     );
-    const fileInfo = await this.uploadVoice(groupOpenid, audioUrl);
-    await this.sendMessage(groupOpenid, {
-      msg_type: 7,
-      content: message.content,
-      msg_id: message.msg_id,
-      msg_seq: message.msg_seq ?? 1,
-      media: { file_info: fileInfo },
-    });
+    throwIfAborted(signal);
+    const fileInfo = await this.uploadVoice(groupOpenid, audioUrl, signal);
+    throwIfAborted(signal);
+    await this.sendMessage(
+      groupOpenid,
+      {
+        msg_type: 7,
+        content: message.content,
+        msg_id: message.msg_id,
+        msg_seq: message.msg_seq ?? 1,
+        media: { file_info: fileInfo },
+      },
+      signal,
+    );
   }
 
   private async uploadVoice(
     groupOpenid: string,
     audioUrl: string,
+    signal?: AbortSignal,
   ): Promise<string> {
     try {
+      throwIfAborted(signal);
       if (!this.accessToken || Date.now() >= this.tokenExpireTime) {
-        await this.getAccessToken();
+        await runWithAbort(() => this.getAccessToken(), signal);
       }
+      throwIfAborted(signal);
       const response = await firstValueFrom(
         this.httpService.post<{ file_info?: string }>(
           'https://api.sgroup.qq.com/v2/groups/' +
@@ -195,6 +219,7 @@ export class BotService implements OnModuleInit {
             '/files',
           { file_type: 3, url: audioUrl, srv_send_msg: false },
           {
+            ...(signal ? { signal } : {}),
             headers: { Authorization: 'QQBot ' + this.accessToken },
             timeout: this.configService.get<number>('qq.uploadTimeoutMs'),
           },
@@ -205,6 +230,7 @@ export class BotService implements OnModuleInit {
       }
       return response.data.file_info;
     } catch {
+      throwIfAborted(signal);
       this.logger.error('QQ voice upload failed');
       throw new BadGatewayException('QQ 语音上传失败，请稍后重试');
     }

@@ -43,8 +43,14 @@ export class TtsService {
     }
   }
 
-  async createAudioUrl(text: string, voiceId?: string): Promise<string> {
-    const audio = await this.synthesize(text, 'url', voiceId);
+  async createAudioUrl(
+    text: string,
+    voiceId?: string,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    signal?.throwIfAborted();
+    const audio = await this.synthesize(text, 'url', voiceId, signal);
+    signal?.throwIfAborted();
     try {
       const url = new URL(audio);
       if (url.protocol === 'https:' && !url.username && !url.password) {
@@ -56,8 +62,14 @@ export class TtsService {
     throw new BadGatewayException('MiniMax 返回的音频地址无效');
   }
 
-  async textToSpeech(text: string, voiceId?: string): Promise<Buffer> {
-    const audio = await this.synthesize(text, 'hex', voiceId);
+  async textToSpeech(
+    text: string,
+    voiceId?: string,
+    signal?: AbortSignal,
+  ): Promise<Buffer> {
+    signal?.throwIfAborted();
+    const audio = await this.synthesize(text, 'hex', voiceId, signal);
+    signal?.throwIfAborted();
     if (!/^(?:[0-9a-f]{2})+$/i.test(audio)) {
       throw new BadGatewayException('MiniMax 返回的音频数据无效');
     }
@@ -68,7 +80,9 @@ export class TtsService {
     text: string,
     outputFormat: 'url' | 'hex',
     voiceId?: string,
+    signal?: AbortSignal,
   ): Promise<string> {
+    signal?.throwIfAborted();
     if (
       typeof text !== 'string' ||
       !text.trim() ||
@@ -104,14 +118,17 @@ export class TtsService {
             },
           },
           {
+            ...(signal ? { signal } : {}),
             headers: { Authorization: 'Bearer ' + this.apiKey },
             timeout: this.timeoutMs,
             maxContentLength: 20 * 1024 * 1024,
           },
         ),
       );
+      signal?.throwIfAborted();
       result = response.data;
     } catch {
+      signal?.throwIfAborted();
       // Axios 错误对象可能包含 Authorization 和请求正文，不直接输出。
       this.logger.error('MiniMax speech synthesis request failed');
       throw new BadGatewayException('语音服务暂时不可用，请稍后重试');
