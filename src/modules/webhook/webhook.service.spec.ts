@@ -5,7 +5,7 @@ import {
   QQ_TEST_TOKEN,
   QQ_TEST_VALIDATION_SIGNATURE,
   signWebhookBody,
-} from '../../../test/fixtures/qq-webhook.js';
+} from '../../../test/shared/qq-webhook.fixture.js';
 import { WebhookService } from './webhook.service.js';
 
 describe('WebhookService', () => {

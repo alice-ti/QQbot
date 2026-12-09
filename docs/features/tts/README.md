@@ -10,7 +10,7 @@
 MINIMAX_API_KEY=your-minimax-api-key
 ```
 
-服务端调用 MiniMax 时通过 Bearer header 发送 `MINIMAX_API_KEY`。非敏感的 MiniMax 地址、模型、默认音色和超时位于 `src/config/configuration.ts` 的 `tts` 配置中。应用会按需调用 MiniMax `POST /v1/get_voice` 获取当前账号可用音色，并缓存 1 小时。没有密钥时应用仍可启动，调用语音功能返回明确的不可用提示，不影响 DeepSeek 文本对话。HTTP 下载接口无需额外的接口访问凭据，调用方不需要发送 MiniMax 密钥。
+服务端调用 MiniMax 时通过 Bearer header 发送 `MINIMAX_API_KEY`。MiniMax 地址、语音模型、音色、请求超时和音色缓存期限位于 [configuration.ts](../../../src/config/configuration.ts) 的 `tts` 配置中。应用会按需调用 MiniMax `POST /v1/get_voice` 获取当前账号可用音色，缓存期限由 `tts.voiceCatalogTtlMs` 控制。没有密钥时应用仍可启动，调用语音功能返回明确的不可用提示，不影响 Agent 文本对话。语音模型与文本回答模型分别配置，后者见 [Agent 模型规格与预算](../agent/models.md)。HTTP 下载接口无需额外的接口访问凭据，调用方不需要发送 MiniMax 密钥。
 
 ## 群聊语音
 
@@ -33,11 +33,11 @@ Agent 工具最多接受 500 个字符。调用 `text_to_speech` 时可以传入
 
 - `GET /api/tts/test`：保留连通性检查。
 - `POST /api/tts/synthesize`：无需额外访问凭据，接收 JSON `{ "text": "你好" }`，返回 HTTP 200、`audio/mpeg` 和下载文件名 `speech.mp3`。
-- 请求共享一个接口额度，默认 60 秒内最多 6 次；超限返回 429 和 `Retry-After`（秒）。限额不依赖调用方 IP 或 `X-Forwarded-For`，防止伪造地址绕过。参数错误和合成失败也计入额度。
+- 请求共享一个接口额度，由 `tts.httpRateLimitMax` 和 `tts.httpRateLimitWindowMs` 控制次数和窗口；超限返回 429 和 `Retry-After`（秒）。限额不依赖调用方 IP 或 `X-Forwarded-For`，防止伪造地址绕过。参数错误和合成失败也计入额度。
 - 请求文本必须非空，长度小于 10000 个字符；错误参数返回 400。
 - 未配置 MiniMax 密钥返回 503；MiniMax 请求失败、业务失败或返回无效音频时返回 502。
 
-HTTP 限额配置位于 `src/config/configuration.ts`：`tts.httpRateLimitMax` 默认为 `6`，`tts.httpRateLimitWindowMs` 默认为 `60000`，均必须为正安全整数。修改后重新构建并重启。当前限流计数保存在进程内，重启会清零；多实例部署需使用共享限流存储或网关统一限制。
+HTTP 限额当前取值见 [configuration.ts](../../../src/config/configuration.ts)：`tts.httpRateLimitMax` 表示窗口内允许的请求次数，`tts.httpRateLimitWindowMs` 表示窗口毫秒数，均必须为正安全整数。修改后重新构建并重启。当前限流计数保存在进程内，重启会清零；多实例部署需使用共享限流存储或网关统一限制。
 
 调用示例（服务端已配置 `MINIMAX_API_KEY`）：
 

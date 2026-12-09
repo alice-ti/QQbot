@@ -2,9 +2,9 @@ import { jest } from '@jest/globals';
 import { ConfigService } from '@nestjs/config';
 import { WebSearchService } from '../../search/web-search.service.js';
 import type { WebSearchResult } from '../../search/interfaces/web-search.interface.js';
-import { AgentToolRegistryService } from '../agent-tool-registry.service.js';
+import { AgentToolRegistryService } from './agent-tool-registry.service.js';
 import { WebSearchTool } from './web-search.tool.js';
-import { ConversationTaskService } from '../../bot/services/conversation-task.service.js';
+import { ConversationTaskService } from '../../bot/conversations/conversation-task.service.js';
 
 describe('WebSearchTool', () => {
   it('keeps direct execution without a cancellation context compatible', async () => {

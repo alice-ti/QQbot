@@ -1,6 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { FileHistoryArchive, isHistoryEntry } from './file-history-archive.js';
+import {
+  FileHistoryArchive,
+  isHistoryEntry,
+} from './storage/file-history-archive.js';
 
 export interface HistoryTurnInput {
   messageId: string;

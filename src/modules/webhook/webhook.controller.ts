@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
-import { BotEventService } from '../bot/services/bot-event.service.js';
+import { BotEventService } from '../bot/events/bot-event.service.js';
 import {
   WebhookOp,
   WebhookPayloadDto,

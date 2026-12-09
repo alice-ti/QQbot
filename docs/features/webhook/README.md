@@ -42,18 +42,18 @@ QQ 使用 `op: 13` 验证回调地址。请求示例：
 
 重复事件和暂不处理的事件类型同样返回 ACK。格式错误的事件返回 400。按用户限频拒绝的事件也返回 ACK，不启动 Agent 或语音服务，首次超限在后台发送等待提示。`/STOP` 的取消动作在接收时立即执行，确认回复仍在后台发送；其他固定命令和 Agent 也在后台执行，通过 QQ 消息 API 回复，不占用 HTTP 回调响应时间。
 
-支持 `GROUP_AT_MESSAGE_CREATE`、`GROUP_MESSAGE_CREATE` 和 `C2C_MESSAGE_CREATE`。群全量消息先按发言成员检查 @ 唤醒及续聊窗口，不满足规则时只 ACK；私聊校验 `author.user_openid` 后调用独立单聊回复接口。规则和 QQ 平台配置见 [群聊续聊与私聊](../bot/conversations.md)。
+支持 `GROUP_AT_MESSAGE_CREATE`、`GROUP_MESSAGE_CREATE` 和 `C2C_MESSAGE_CREATE`。有效群消息先按 [群档案规则](../agent/memory.md#按需查询历史)归档，再按发言成员检查 @ 唤醒及续聊窗口；未满足回复条件时仍返回 ACK。私聊校验 `author.user_openid` 后调用独立单聊回复接口。接收规则和 QQ 平台配置见 [群聊续聊与私聊](../bot/conversations.md)。
 
 ## 模块边界与运行限制
 
 - `WebhookController`：唯一的回调路由、payload 校验、地址验证响应与 ACK。
 - `WebhookSignatureGuard`：普通事件的请求签名校验。
 - `WebhookService`：统一的 Ed25519 密钥派生、签名和验签。
-- `BotEventService`：群聊与私聊参数校验、消息去重、会话排队、后台执行和错误日志。
+- `BotEventService`：消息去重、接收规则与限频、会话任务入队和错误日志；参数校验与归一化交给 `BotMessageParserService`，后台业务由 `BotMessageHandlerService` 执行，职责见 [Bot 模块](../bot/README.md)。
 
 `WebhookModule` 导入 `BotModule`，调用其导出的 `BotEventService`；没有 controller 间的 HTTP 转发。旧的两套签名中间件已经移除。
 
-后台任务及去重记录保存在内存中。处理中的消息按群和消息 ID 去重，成功处理后最多保留 1000 条记录；失败会释放该消息的去重状态，允许后续重新投递。应用正常关闭时等待已接受任务结束。进程崩溃或重启会丢失内存状态；需要重启后恢复任务时应接入持久化队列。
+后台任务及去重记录保存在内存中。去重键包含消息场景、群或用户 ID 及消息 ID；业务执行失败后允许重新投递，主动取消和执行超时的旧事件不重放。具体去重和任务边界见 [Bot 消息处理](../bot/README.md#消息处理)。应用正常关闭时等待已接受任务结束。进程崩溃或重启会丢失内存状态；需要重启后恢复任务时应接入持久化队列。
 
 浏览器直接访问发送 GET，因此 `GET /api/bot/webhook` 返回 404。可使用已有的 `GET /api/bot/test` 检查服务是否可达；QQ 回调地址继续配置 `/api/bot/webhook`。
 

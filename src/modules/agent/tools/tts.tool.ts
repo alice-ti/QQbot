@@ -4,7 +4,7 @@ import type {
   AgentToolContext,
   AgentToolResult,
 } from '../interfaces/index.js';
-import { AgentToolRegistryService } from '../agent-tool-registry.service.js';
+import { AgentToolRegistryService } from './agent-tool-registry.service.js';
 import { TtsVoiceCatalogService } from '../../tts/tts-voice-catalog.service.js';
 import { throwIfAborted } from '../../../common/cancellation.js';
 

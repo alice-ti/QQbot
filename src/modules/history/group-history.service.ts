@@ -2,7 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { throwIfAborted } from '../../common/cancellation.js';
 import type { HistorySearchRequest } from './conversation-history.service.js';
-import { FileHistoryArchive, isHistoryEntry } from './file-history-archive.js';
+import {
+  FileHistoryArchive,
+  isHistoryEntry,
+} from './storage/file-history-archive.js';
 
 export interface GroupHistoryMessageInput {
   messageId: string;
@@ -80,16 +83,13 @@ export class GroupHistoryService extends FileHistoryArchive<GroupHistoryMessage>
     const metadataTruncated = [message.authorId, message.authorName].some(
       (value) => typeof value === 'string' && Array.from(value).length > 256,
     );
+    const truncated = metadataTruncated || message.truncated;
     const record = {
       messageId: message.messageId,
       content: message.content,
       createdAt: new Date(createdAt).toISOString(),
       ...(message.bot === undefined ? {} : { bot: message.bot }),
-      ...(metadataTruncated
-        ? { truncated: true }
-        : message.truncated === undefined
-          ? {}
-          : { truncated: message.truncated }),
+      ...(truncated === undefined ? {} : { truncated }),
       ...(typeof message.authorId === 'string'
         ? { authorId: Array.from(message.authorId).slice(0, 256).join('') }
         : {}),

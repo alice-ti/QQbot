@@ -1,5 +1,5 @@
 import { HttpException, Injectable, Logger } from '@nestjs/common';
-import { BotService } from '../services/bot.service.js';
+import { BotService } from '../api/bot.service.js';
 import type { CommandHandler } from '../interfaces/command-handler.interface.js';
 import { throwIfAborted } from '../../../common/cancellation.js';
 

@@ -294,12 +294,12 @@ describe('GroupHistoryService', () => {
     'rejects %s overlapping archive directories',
     (layout) => {
       const conversation = join(directory, 'archive');
-      const group =
-        layout === 'same'
-          ? conversation
-          : layout === 'group-within-conversation'
-            ? join(conversation, 'groups')
-            : directory;
+      let group = directory;
+      if (layout === 'same') {
+        group = conversation;
+      } else if (layout === 'group-within-conversation') {
+        group = join(conversation, 'groups');
+      }
       const settings = new ConfigService({
         history: { storageDir: conversation },
         groupHistory: { storageDir: group },

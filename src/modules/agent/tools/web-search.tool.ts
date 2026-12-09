@@ -1,5 +1,5 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
-import { AgentToolRegistryService } from '../agent-tool-registry.service.js';
+import { AgentToolRegistryService } from './agent-tool-registry.service.js';
 import type {
   AgentTool,
   AgentToolContext,

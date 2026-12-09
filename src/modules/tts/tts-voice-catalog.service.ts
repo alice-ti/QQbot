@@ -123,11 +123,9 @@ export class TtsVoiceCatalogService {
     if (querySignals.has('male') && querySignals.has('female')) {
       return undefined;
     }
-    const requestedGender = querySignals.has('male')
-      ? 'male'
-      : querySignals.has('female')
-        ? 'female'
-        : undefined;
+    const requestedGender = ['male', 'female'].find((gender) =>
+      querySignals.has(gender),
+    );
     let best: { voice: TtsVoice; score: number } | undefined;
     for (const voice of voices) {
       const searchableText = [voice.voiceId, voice.name, ...voice.descriptions]

@@ -19,10 +19,11 @@
 - `src/modules/`：按能力拆分的业务模块，例如 TTS 和联网搜索。
 - `src/modules/agent/`、`src/modules/tts/`、`src/modules/search/`：对话编排、MiniMax 语音合成和联网搜索能力。
 - `src/modules/webhook/`：QQ Webhook 接口、地址验证、请求签名校验和 ACK。
-- `test/`：端到端测试；单元测试与被测源文件放在同一目录。
+- `test/e2e/<feature>/`：按业务模块组织端到端测试；仅该模块使用的 fixture 放在其 `fixtures/` 下，跨测试类型共用的数据放在 `test/shared/`。
+- 单个单元测试与被测源文件相邻；同一能力拆成多份场景测试时，统一放在该能力的 `testing/` 下，测试工厂命名为 `*.fixture.ts`，随测试就近维护。生产构建和覆盖率收集排除 `testing/`。
 - `docs/`：架构、接口和运维等详细文档；业务代码说明统一放在 `docs/features/<feature>/`。
 
-新增能力时优先创建独立的 Nest 模块，并保持模块职责单一。控制器只负责协议适配和参数转换，业务流程放在 service 或专门的 handler 中，外部平台调用集中在 provider 或 integration service 中。
+新增能力时优先创建独立的 Nest 模块，并保持模块职责单一。模块内继续按业务职责聚合相关文件，避免大量文件堆在模块根目录或通用 `services/` 中。控制器只负责协议适配和参数转换，业务流程放在 service 或专门的 handler 中，外部平台调用集中在 provider 或 integration service 中。
 
 ## NestJS 代码规范
 
@@ -54,6 +55,7 @@
 ## 格式、静态检查与测试
 
 - 遵循 `.prettierrc`：单引号、尾随逗号、自动换行符。
+- ESLint 限制文件最多 400 行、生产函数最多 120 行（均忽略空行和纯注释行），语句块最多嵌套 4 层，并禁止嵌套三元。测试仅豁免函数行数限制；拆分原则见 [`docs/development.md`](./docs/development.md)。
 - ESLint 检查 `src/**/*.ts` 和 `test/**/*.ts`；提交前至少运行：
 
   ```bash
@@ -77,3 +79,5 @@
 ## 详细文档
 
 从 [`docs/README.md`](./docs/README.md) 查找或新增详细文档。业务文档按 feature 子目录归档，文档应说明适用范围、当前状态、配置项和变更影响；不要在文档中写入真实密钥或个人机器的绝对路径。
+
+机制说明、供应商接入和部署配置分别维护，通过相对链接关联。默认配置值与内置模型规格以对应源码为准，机制文档不复制默认值表或按默认配置计算出的结果；涉及当前实现的供应商绑定时明确其所属层，避免将可配置行为描述为固定能力。

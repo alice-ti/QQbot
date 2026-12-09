@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals';
-import { AgentToolRegistryService } from '../agent-tool-registry.service.js';
+import { AgentToolRegistryService } from './agent-tool-registry.service.js';
 import { TtsTool } from './tts.tool.js';
 
 describe('TtsTool', () => {

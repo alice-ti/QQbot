@@ -151,29 +151,11 @@ export class ConversationContextService {
     }
 
     const next = messages.map((message) => ({ ...message }));
-    let currentUserIndex = next.reduce(
-      (last, message, index) => (message.role === 'user' ? index : last),
-      -1,
+    let { currentUserIndex, historyStart } = this.dropOldTurns(
+      next,
+      tools,
+      tokenBudget,
     );
-    if (currentUserIndex < 0) {
-      throw new Error('Agent context must include a current user message');
-    }
-    let historyStart = 0;
-    while (next[historyStart]?.role === 'system') historyStart += 1;
-    while (
-      estimateMessagesTokens(next, tools) > tokenBudget &&
-      historyStart < currentUserIndex
-    ) {
-      // Drop a complete old turn, including any tool calls and responses, and
-      // move the boundary with the array so the current turn is never removed.
-      let turnEnd = historyStart + 1;
-      while (turnEnd < currentUserIndex && next[turnEnd].role !== 'user') {
-        turnEnd += 1;
-      }
-      const removed = turnEnd - historyStart;
-      next.splice(historyStart, removed);
-      currentUserIndex -= removed;
-    }
 
     const minimal = next
       .filter((message, index) => index === 0 || index >= historyStart)
@@ -275,6 +257,38 @@ export class ConversationContextService {
       summarized: false,
       truncated: true,
     };
+  }
+
+  private dropOldTurns(
+    messages: AgentMessage[],
+    tools: AgentToolDefinition[],
+    tokenBudget: number,
+  ): { currentUserIndex: number; historyStart: number } {
+    let currentUserIndex = messages.reduce(
+      (last, message, index) => (message.role === 'user' ? index : last),
+      -1,
+    );
+    if (currentUserIndex < 0) {
+      throw new Error('Agent context must include a current user message');
+    }
+    let historyStart = 0;
+    while (messages[historyStart]?.role === 'system') historyStart += 1;
+    while (
+      estimateMessagesTokens(messages, tools) > tokenBudget &&
+      historyStart < currentUserIndex
+    ) {
+      // Drop a complete old turn, including any tool calls and responses, and
+      // move the boundary with the array so the current turn is never removed.
+      let turnEnd = historyStart + 1;
+      while (turnEnd < currentUserIndex && messages[turnEnd].role !== 'user') {
+        turnEnd += 1;
+      }
+      const removed = turnEnd - historyStart;
+      messages.splice(historyStart, removed);
+      currentUserIndex -= removed;
+    }
+
+    return { currentUserIndex, historyStart };
   }
 
   private selectRecentMessages(

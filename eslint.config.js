@@ -25,6 +25,23 @@ export default [
       '@typescript-eslint/explicit-function-return-type': 'off',
       '@typescript-eslint/explicit-module-boundary-types': 'off',
       '@typescript-eslint/no-explicit-any': 'off',
+      'max-lines': [
+        'error',
+        { max: 400, skipBlankLines: true, skipComments: true },
+      ],
+      'max-lines-per-function': [
+        'error',
+        { max: 120, skipBlankLines: true, skipComments: true, IIFEs: true },
+      ],
+      'max-depth': ['error', 4],
+      'no-nested-ternary': 'error',
+    },
+  },
+  {
+    files: ['src/**/*.spec.ts', 'src/**/testing/**/*.ts', 'test/**/*.ts'],
+    rules: {
+      // A describe callback groups independent tests rather than one workflow.
+      'max-lines-per-function': 'off',
     },
   },
   prettierRecommended,
