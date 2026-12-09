@@ -14,7 +14,7 @@ import type { AgentMessage } from '../../interfaces/index.js';
 interface ModelRequest {
   model: string;
   messages: AgentMessage[];
-  max_tokens: number;
+  max_tokens?: number;
   tool_choice?: string;
 }
 
@@ -42,12 +42,11 @@ describe('Agent model switching', () => {
         baseUrl: 'https://example.com',
         timeoutMs: 1_000,
         modelProfiles: {
-          'large-model': { contextWindowTokens: 50_000 },
-          'small-model': { contextWindowTokens: 3_200 },
+          'large-model': { contextWindowTokens: 50_000, maxOutputTokens: 512 },
+          'small-model': { contextWindowTokens: 3_200, maxOutputTokens: 512 },
         },
       },
       agent: {
-        outputTokenLimit: 512,
         summaryTokenLimit: 256,
         contextSafetyMarginTokens: 128,
         maxToolRounds,
@@ -124,7 +123,7 @@ describe('Agent model switching', () => {
     expect(estimateMessagesTokens(requests[2].messages)).toBeLessThanOrEqual(
       profile.inputTokenBudget,
     );
-    expect(requests[2].max_tokens).toBe(profile.outputTokenLimit);
+    expect(requests[2]).not.toHaveProperty('max_tokens');
     expect(requests[2].messages.at(-1)?.content).toBe('继续解释。');
     expect(memory.get('qqbot:test-app:user:switch-user').summary).toBe(
       answer.content,
@@ -187,6 +186,7 @@ describe('Agent model switching', () => {
     ).toBeLessThanOrEqual(smallProfile.inputTokenBudget);
     expect(requests[1].messages.at(-1)?.content).toContain('截断');
     expect(requests[2].tool_choice).toBe('none');
+    expect(requests.every((entry) => !('max_tokens' in entry))).toBe(true);
     expect(requests[2].messages.at(-1)?.content).toBe(evidence);
   });
 

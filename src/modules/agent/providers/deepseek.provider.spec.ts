@@ -23,8 +23,14 @@ describe('DeepSeekProvider', () => {
         baseUrl: 'https://api.example.com',
         model: 'test-model',
         modelProfiles: {
-          'test-model': { contextWindowTokens: 128_000 },
-          'other-model': { contextWindowTokens: 64_000 },
+          'test-model': {
+            contextWindowTokens: 128_000,
+            maxOutputTokens: 16_000,
+          },
+          'other-model': {
+            contextWindowTokens: 64_000,
+            maxOutputTokens: 8_000,
+          },
         },
         timeoutMs: 1000,
       },
@@ -45,6 +51,7 @@ describe('DeepSeekProvider', () => {
         usage: {
           prompt_tokens: 12,
           completion_tokens: 4,
+          completion_tokens_details: { reasoning_tokens: 2 },
           total_tokens: 16,
           prompt_cache_hit_tokens: 3,
           prompt_cache_miss_tokens: 9,
@@ -77,6 +84,7 @@ describe('DeepSeekProvider', () => {
     expect(result.usage).toEqual({
       promptTokens: 12,
       completionTokens: 4,
+      reasoningTokens: 2,
       totalTokens: 16,
       promptCacheHitTokens: 3,
       promptCacheMissTokens: 9,
@@ -167,10 +175,12 @@ describe('DeepSeekProvider', () => {
   it('resolves the current configured model for every standalone completion', async () => {
     const config = createConfig();
     const models: string[] = [];
+    const bodies: unknown[] = [];
     const provider = new DeepSeekProvider(
       {
         post: (_url: string, body: { model: string }) => {
           models.push(body.model);
+          bodies.push(body);
           return of({
             data: {
               choices: [{ message: { role: 'assistant', content: 'ok' } }],
@@ -187,6 +197,9 @@ describe('DeepSeekProvider', () => {
     await provider.complete([{ role: 'user', content: 'second' }], []);
 
     expect(models).toEqual(['test-model', 'other-model']);
+    for (const body of bodies) {
+      expect(body).not.toHaveProperty('max_tokens');
+    }
   });
 
   it('keeps an explicit model snapshot even if a later configuration has no valid profile', async () => {

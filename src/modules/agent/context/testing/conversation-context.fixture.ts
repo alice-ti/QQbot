@@ -9,14 +9,15 @@ import { AgentModelService } from '../../models/agent-model.service.js';
 export const createConfig = () =>
   new ConfigService({
     agent: {
-      outputTokenLimit: 60,
       contextSafetyMarginTokens: 20,
       summaryTokenLimit: 60,
       summaryTriggerRatio: 0.8,
     },
     deepseek: {
       model: 'test-model',
-      modelProfiles: { 'test-model': { contextWindowTokens: 260 } },
+      modelProfiles: {
+        'test-model': { contextWindowTokens: 260, maxOutputTokens: 60 },
+      },
     },
     memory: {
       maxMessages: 20,
@@ -39,11 +40,14 @@ export const createService = (provider: AgentProvider) => {
 
 export const runtimeService = (budget = 8_000) => {
   const config = new ConfigService({
-    agent: { outputTokenLimit: 2_048, contextSafetyMarginTokens: 8_192 },
+    agent: { contextSafetyMarginTokens: 8_192 },
     deepseek: {
       model: 'test-model',
       modelProfiles: {
-        'test-model': { contextWindowTokens: budget + 2_048 + 8_192 },
+        'test-model': {
+          contextWindowTokens: budget + 2_048 + 8_192,
+          maxOutputTokens: 2_048,
+        },
       },
     },
   });

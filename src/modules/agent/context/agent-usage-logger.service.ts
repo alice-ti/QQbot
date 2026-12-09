@@ -26,6 +26,9 @@ export class AgentUsageLogger {
           : { estimatedPromptTokens: input.estimatedPromptTokens }),
         promptTokens: input.usage?.promptTokens ?? null,
         completionTokens: input.usage?.completionTokens ?? null,
+        ...(input.usage?.reasoningTokens === undefined
+          ? {}
+          : { reasoningTokens: input.usage.reasoningTokens }),
         totalTokens: input.usage?.totalTokens ?? null,
         ...(input.usage?.promptCacheHitTokens === undefined
           ? {}

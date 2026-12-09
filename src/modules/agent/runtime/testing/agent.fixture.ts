@@ -13,11 +13,12 @@ export const config = new ConfigService({
   agent: {
     maxToolRounds: 6,
     contextSafetyMarginTokens: 0,
-    outputTokenLimit: 2_048,
   },
   deepseek: {
     model: 'test-model',
-    modelProfiles: { 'test-model': { contextWindowTokens: 10_048 } },
+    modelProfiles: {
+      'test-model': { contextWindowTokens: 10_048, maxOutputTokens: 2_048 },
+    },
   },
   memory: {
     maxMessages: 20,

@@ -216,7 +216,6 @@ export class AgentService {
     try {
       completion = await this.provider.complete(messages, tools, {
         model: modelProfile.model,
-        maxTokens: modelProfile.outputTokenLimit,
         ...(finalizing ? { toolChoice: 'none' } : {}),
         ...(context.signal ? { signal: context.signal } : {}),
       });
@@ -241,6 +240,7 @@ export class AgentService {
       usage: completion.usage,
       metadata: {
         model: modelProfile.model,
+        finishReason: completion.finishReason,
         inputTokenBudget: modelProfile.inputTokenBudget,
         latencyMs: Date.now() - startedAt,
         contextMessages: messages.length,

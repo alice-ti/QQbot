@@ -35,21 +35,23 @@ describe('ConversationContextService', () => {
   });
 
   it.each([
-    { outputTokenLimit: 128, contextSafetyMarginTokens: 0, inputBudget: 1_872 },
+    { maxOutputTokens: 128, contextSafetyMarginTokens: 0, inputBudget: 1_872 },
     {
-      outputTokenLimit: 256,
+      maxOutputTokens: 256,
       contextSafetyMarginTokens: 400,
       inputBudget: 1_344,
     },
   ])(
-    'reserves $outputTokenLimit output tokens and $contextSafetyMarginTokens safety tokens from the model window',
-    ({ outputTokenLimit, contextSafetyMarginTokens, inputBudget }) => {
+    'reserves the model maximum of $maxOutputTokens output tokens and $contextSafetyMarginTokens safety tokens',
+    ({ maxOutputTokens, contextSafetyMarginTokens, inputBudget }) => {
       const config = new ConfigService({
         deepseek: {
           model: 'test-model',
-          modelProfiles: { 'test-model': { contextWindowTokens: 2_000 } },
+          modelProfiles: {
+            'test-model': { contextWindowTokens: 2_000, maxOutputTokens },
+          },
         },
-        agent: { outputTokenLimit, contextSafetyMarginTokens },
+        agent: { contextSafetyMarginTokens },
       });
       const service = new ConversationContextService(
         new ConversationMemoryService(config),
@@ -87,14 +89,16 @@ describe('ConversationContextService', () => {
     let selectedModel = 'large-model';
     const configured = new ConfigService({
       agent: {
-        outputTokenLimit: 128,
         summaryTokenLimit: 64,
         contextSafetyMarginTokens: 128,
       },
       deepseek: {
         modelProfiles: {
-          'large-model': { contextWindowTokens: 20_000 },
-          'small-model': { contextWindowTokens: 2_000 },
+          'large-model': {
+            contextWindowTokens: 20_000,
+            maxOutputTokens: 2_000,
+          },
+          'small-model': { contextWindowTokens: 2_000, maxOutputTokens: 256 },
         },
       },
     });
@@ -120,7 +124,7 @@ describe('ConversationContextService', () => {
     const fitted = service.fitRuntimeMessages(messages, []);
 
     expect(fitted.truncated).toBe(true);
-    expect(fitted.estimatedPromptTokens).toBeLessThanOrEqual(1_744);
+    expect(fitted.estimatedPromptTokens).toBeLessThanOrEqual(1_616);
     expect(service.fitRuntimeMessages(messages, [], snapshot).messages).toEqual(
       messages,
     );
@@ -131,14 +135,13 @@ describe('ConversationContextService', () => {
     let selectedModel = 'small-model';
     const configured = new ConfigService({
       agent: {
-        outputTokenLimit: 100,
         summaryTokenLimit: 100,
         contextSafetyMarginTokens: 100,
       },
       deepseek: {
         modelProfiles: {
-          'small-model': { contextWindowTokens: 1_000 },
-          'large-model': { contextWindowTokens: 4_000 },
+          'small-model': { contextWindowTokens: 1_000, maxOutputTokens: 100 },
+          'large-model': { contextWindowTokens: 4_000, maxOutputTokens: 400 },
         },
       },
     });

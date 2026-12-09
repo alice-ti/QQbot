@@ -20,6 +20,7 @@ export interface AgentMessage {
 export interface AgentUsage {
   promptTokens?: number;
   completionTokens?: number;
+  reasoningTokens?: number;
   totalTokens?: number;
   promptCacheHitTokens?: number;
   promptCacheMissTokens?: number;

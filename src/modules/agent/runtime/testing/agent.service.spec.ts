@@ -32,6 +32,7 @@ describe('AgentService', () => {
           complete: async (messages, tools, options) => {
             modelCalls += 1;
             expect(tools).toEqual(registry.getDefinitions());
+            expect(options).not.toHaveProperty('maxTokens');
             if (modelCalls <= expectedRounds) {
               expect(options?.toolChoice).not.toBe('none');
               return toolCompletion(
@@ -72,6 +73,32 @@ describe('AgentService', () => {
       ]);
     },
   );
+
+  it('returns and remembers a long answer without truncating its content', async () => {
+    const content = '这是完整的长回复。'.repeat(1_000);
+    const memory = new ConversationMemoryService(config);
+    const service = createService(
+      {
+        complete: async (_messages, _tools, options) => {
+          expect(options).not.toHaveProperty('maxTokens');
+          return { message: { role: 'assistant', content } };
+        },
+      },
+      memory,
+    );
+
+    await expect(
+      service.reply({
+        scope: 'user',
+        userOpenid: 'long-answer-user',
+        messageId: 'long-answer-message',
+        content: '请详细解释',
+      }),
+    ).resolves.toBe(content);
+    expect(
+      memory.get('qqbot:test-app:user:long-answer-user').messages.at(-1),
+    ).toEqual({ role: 'assistant', content });
+  });
 
   it('reuses equivalent tool results within and across rounds without repeating side effects', async () => {
     let executions = 0;

@@ -4,7 +4,7 @@ import { ConfigService } from '@nestjs/config';
 export interface AgentModelProfile {
   readonly model: string;
   readonly contextWindowTokens: number;
-  readonly outputTokenLimit: number;
+  readonly outputTokenReserve: number;
   readonly summaryTokenLimit: number;
   readonly contextSafetyMarginTokens: number;
   readonly inputTokenBudget: number;
@@ -13,7 +13,7 @@ export interface AgentModelProfile {
 
 interface ModelLimits {
   contextWindowTokens: number;
-  maxOutputTokens?: number;
+  maxOutputTokens: number;
 }
 
 // Exact model IDs only: a future model or another provider may have different
@@ -58,7 +58,7 @@ export class AgentModelService {
         : BUILTIN_MODEL_LIMITS.get(selectedModel);
     if (limits === undefined) {
       throw new Error(
-        `No model limits configured for ${selectedModel}; add its contextWindowTokens to deepseek.modelProfiles`,
+        `No model limits configured for ${selectedModel}; add its contextWindowTokens and maxOutputTokens to deepseek.modelProfiles`,
       );
     }
     if (!limits || typeof limits !== 'object' || Array.isArray(limits)) {
@@ -70,21 +70,13 @@ export class AgentModelService {
       (limits as ModelLimits).contextWindowTokens,
       `deepseek.modelProfiles.${selectedModel}.contextWindowTokens`,
     );
-    const maxOutput = (limits as ModelLimits).maxOutputTokens;
-    const maxOutputTokens =
-      maxOutput === undefined
-        ? undefined
-        : this.positive(
-            maxOutput,
-            `deepseek.modelProfiles.${selectedModel}.maxOutputTokens`,
-          );
-    const outputTokenLimit = Math.min(
-      this.configuredPositive('agent.outputTokenLimit', 2_048),
-      maxOutputTokens ?? Number.MAX_SAFE_INTEGER,
+    const outputTokenReserve = this.positive(
+      (limits as ModelLimits).maxOutputTokens,
+      `deepseek.modelProfiles.${selectedModel}.maxOutputTokens`,
     );
     const summaryTokenLimit = Math.min(
       this.configuredPositive('agent.summaryTokenLimit', 1_000),
-      maxOutputTokens ?? Number.MAX_SAFE_INTEGER,
+      outputTokenReserve,
     );
     const configuredMargin = this.configService.get<unknown>(
       'agent.contextSafetyMarginTokens',
@@ -101,19 +93,19 @@ export class AgentModelService {
       );
     }
     const inputTokenBudget =
-      contextWindowTokens - outputTokenLimit - contextSafetyMarginTokens;
+      contextWindowTokens - outputTokenReserve - contextSafetyMarginTokens;
     const summaryInputTokenBudget =
       contextWindowTokens - summaryTokenLimit - contextSafetyMarginTokens;
     if (inputTokenBudget <= 0 || summaryInputTokenBudget <= 0) {
       throw new Error(
-        `The context window for ${selectedModel} must exceed each output limit and the safety margin`,
+        `The context window for ${selectedModel} must exceed its output reserve plus the safety margin`,
       );
     }
 
     return Object.freeze({
       model: selectedModel,
       contextWindowTokens,
-      outputTokenLimit,
+      outputTokenReserve,
       summaryTokenLimit,
       contextSafetyMarginTokens,
       inputTokenBudget,

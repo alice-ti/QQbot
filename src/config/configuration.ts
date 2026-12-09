@@ -20,7 +20,6 @@ export default () => ({
   agent: {
     maxToolRounds: 6,
     contextSafetyMarginTokens: 8_192,
-    outputTokenLimit: 2_048,
     summaryTokenLimit: 1_000,
     summaryTriggerRatio: 0.8,
   },

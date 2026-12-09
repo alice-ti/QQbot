@@ -17,10 +17,11 @@ describe('ConversationSummaryService', () => {
     const config = new ConfigService({
       deepseek: {
         model: 'small-model',
-        modelProfiles: { 'small-model': { contextWindowTokens: 1_200 } },
+        modelProfiles: {
+          'small-model': { contextWindowTokens: 1_200, maxOutputTokens: 128 },
+        },
       },
       agent: {
-        outputTokenLimit: 128,
         summaryTokenLimit: 64,
         contextSafetyMarginTokens: 128,
       },
@@ -75,7 +76,6 @@ describe('ConversationSummaryService', () => {
         },
       },
       agent: {
-        outputTokenLimit: 128,
         summaryTokenLimit: 128,
         contextSafetyMarginTokens: 64,
       },
@@ -146,10 +146,11 @@ describe('ConversationSummaryService', () => {
     const config = new ConfigService({
       deepseek: {
         model: 'tiny-model',
-        modelProfiles: { 'tiny-model': { contextWindowTokens: 100 } },
+        modelProfiles: {
+          'tiny-model': { contextWindowTokens: 100, maxOutputTokens: 1 },
+        },
       },
       agent: {
-        outputTokenLimit: 1,
         summaryTokenLimit: 1,
         contextSafetyMarginTokens: 0,
       },

@@ -22,6 +22,9 @@ interface DeepSeekResponse {
   usage?: {
     prompt_tokens?: number;
     completion_tokens?: number;
+    completion_tokens_details?: {
+      reasoning_tokens?: number;
+    };
     total_tokens?: number;
     prompt_cache_hit_tokens?: number;
     prompt_cache_miss_tokens?: number;
@@ -106,6 +109,8 @@ export class DeepSeekProvider implements AgentProvider {
           ? {
               promptTokens: response.data.usage.prompt_tokens,
               completionTokens: response.data.usage.completion_tokens,
+              reasoningTokens:
+                response.data.usage.completion_tokens_details?.reasoning_tokens,
               totalTokens: response.data.usage.total_tokens,
               promptCacheHitTokens: response.data.usage.prompt_cache_hit_tokens,
               promptCacheMissTokens:

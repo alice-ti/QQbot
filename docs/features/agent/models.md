@@ -12,18 +12,19 @@
 | `ConversationSummaryService` | 使用同一规格中的摘要输入预算、摘要输出上限和模型标识请求摘要 |
 | `AgentProvider`              | 接收消息、工具和本次调用选项，由具体实现转换为远端请求       |
 
-`AgentModelProfile` 是上下文流程的预算依据。它包含模型标识、上下文容量、有效输出上限、安全余量，以及主回复和摘要各自的输入预算。记忆的隔离、保存和清除语义不取决于某个模型名称。
+`AgentModelProfile` 是上下文流程的预算依据。它包含模型标识、上下文容量、输出预留、摘要输出上限、安全余量，以及主回复和摘要各自的输入预算。记忆的隔离、保存和清除语义不取决于某个模型名称。
 
 ## 规格解析与校验
 
-`AgentModelService.resolve()` 根据精确模型标识查找规格；同名显式配置优先于内置目录。没有已知规格的模型必须提供上下文容量，解析器不会根据模型名猜测容量，也不会联网发现规格。内置模型条目、容量和来源统一维护在 [模型规格解析实现](../../../src/modules/agent/models/agent-model.service.ts) 中，文档不另外维护副本。
+`AgentModelService.resolve()` 根据精确模型标识查找规格；同名显式配置优先于内置目录。自定义模型或覆盖内置条目时，必须同时提供上下文容量 `contextWindowTokens` 和模型最大输出容量 `maxOutputTokens`；原来只声明上下文容量的条目需要补齐。解析器不会根据模型名猜测容量，也不会联网发现规格。内置模型条目、容量和来源统一维护在 [模型规格解析实现](../../../src/modules/agent/models/agent-model.service.ts) 中，文档不另外维护副本。
 
-`contextWindowTokens` 必须是正安全整数；可选的 `maxOutputTokens` 提供时也必须是正安全整数。主回复与摘要的配置输出上限分别校验为正安全整数，安全余量允许为零。输入预算不足或配置格式不合法时明确报错。解析器构造时也会校验当前配置，因此非法规格可能阻止应用启动。
+`contextWindowTokens`、`maxOutputTokens` 和摘要输出上限必须是正安全整数，安全余量允许为零。输入预算不足或配置格式不合法时明确报错。解析器构造时也会校验当前配置，因此非法规格可能阻止应用启动。
 
-主回复的有效输出上限取 `agent.outputTokenLimit` 与该模型 `maxOutputTokens` 的较小值，摘要则使用 `agent.summaryTokenLimit`；未声明模型输出上限时，使用各自的配置输出上限。预算计算为：
+主回复和工具收尾请求不发送 `max_tokens`，由服务商默认生成额度及模型能力决定输出长度；省略该参数不表示无限输出。输入预算中的 `outputTokenReserve` 来自模型的 `maxOutputTokens`，只用于预留生成空间，不作为主回复的请求参数。摘要仍使用独立的 `agent.summaryTokenLimit`，并受模型最大输出容量约束。预算计算为：
 
 ```text
-inputTokenBudget = contextWindowTokens - outputTokenLimit - contextSafetyMarginTokens
+outputTokenReserve = maxOutputTokens
+inputTokenBudget = contextWindowTokens - outputTokenReserve - contextSafetyMarginTokens
 summaryInputTokenBudget = contextWindowTokens - summaryTokenLimit - contextSafetyMarginTokens
 ```
 
@@ -31,7 +32,7 @@ summaryInputTokenBudget = contextWindowTokens - summaryTokenLimit - contextSafet
 
 ## 一次请求固定规格
 
-`AgentService.reply()` 在本次对话开始时调用解析器，生成冻结的规格对象。随后显式将它传给上下文组装、摘要流程、工具交互后的预算检查和最终回答。文本 Provider 调用使用规格中的模型标识与有效输出上限，避免同一次对话在处理中重新解析而混用模型或预算。
+`AgentService.reply()` 在本次对话开始时调用解析器，生成冻结的规格对象。随后显式将它传给上下文组装、摘要流程、工具交互后的预算检查和最终回答。主回复使用规格中的模型标识；摘要额外传递摘要输出上限，避免同一次对话在处理中重新解析而混用模型或预算。
 
 下一次对话会重新解析当时可读取的配置。编辑项目配置文件仍需重新构建并重启应用；当前没有运行时模型切换接口。上下文与摘要服务在没有显式传入规格时也可自行解析，但正常 Agent 对话链路传递同一个对象。
 
