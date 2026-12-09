@@ -52,7 +52,7 @@ export default () => ({
     baseUrl: 'https://api.deepseek.com',
     model: 'deepseek-v4-pro',
     modelProfiles: {},
-    timeoutMs: 30_000,
+    timeoutMs: 90_000,
   },
   tts: {
     apiKey: process.env.MINIMAX_API_KEY ?? '',

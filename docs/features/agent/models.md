@@ -51,6 +51,8 @@ summaryInputTokenBudget = contextWindowTokens - summaryTokenLimit - contextSafet
 | `deepseek.modelProfiles` | 按精确模型标识声明规格，同名条目覆盖内置规格             |
 | `deepseek.timeoutMs`     | 当前文本与图片适配器的 HTTP 请求超时，单位为毫秒         |
 
+`deepseek.timeoutMs` 作用于每次文本回复、摘要或图片理解请求，应为模型思考和响应传输留出时间。QQ 对话另受 `qq.taskTimeoutMs` 的整个任务时限约束；多次模型调用、工具执行和消息发送共用该时限，单次请求超时的延长不会重置任务计时。调整后需要重新构建并重启应用。
+
 更换 Provider 时，需要同时确认模块绑定、连接配置、模型规格来源和调用选项的协议适配。仅修改模型字符串或规格目录不会自动替换 Provider；上下文预算也不能使不兼容的远端接口变得兼容。
 
 图片理解通过独立的 `IMAGE_UNDERSTANDING_PROVIDER` 注入入口调用，当前由 [VisionModule](../../../src/modules/vision/vision.module.ts) 绑定到 `DeepSeekVisionProvider`。它在构造时读取相同命名空间中的连接与模型配置，但没有接收文本对话的 `AgentModelProfile`，也不使用上述摘要预算。图片理解结果作为文本进入后续上下文，详细行为见 [图片理解](../vision/README.md)。
