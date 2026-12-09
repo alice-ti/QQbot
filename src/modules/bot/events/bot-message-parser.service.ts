@@ -32,6 +32,7 @@ export class BotMessageParserService {
         id: message.id,
         content: message.content.trim(),
         images,
+        ...(message.attachments?.length ? { hasAttachments: true } : {}),
         mentioned: false,
         ...(message.message_reference?.message_id
           ? { referenceMessageId: message.message_reference.message_id }
@@ -103,6 +104,7 @@ export class BotMessageParserService {
       id: message.id,
       content,
       images,
+      ...(message.attachments?.length ? { hasAttachments: true } : {}),
       mentioned,
       ...(normalized.embeddedContent
         ? { embeddedContent: normalized.embeddedContent }

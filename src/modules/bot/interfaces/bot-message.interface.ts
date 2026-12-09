@@ -7,6 +7,7 @@ export interface BotMessage {
   id: string;
   content: string;
   images: ImageInput[];
+  hasAttachments?: boolean;
   mentioned: boolean;
   referenceMessageId?: string;
   embeddedContent?: string;

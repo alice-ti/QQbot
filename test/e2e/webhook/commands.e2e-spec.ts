@@ -71,7 +71,13 @@ describe('QQ webhook (e2e)', () => {
         .getDefinitions()
         .map((tool) => tool.name)
         .sort(),
-    ).toEqual(['search_history', 'text_to_speech', 'web_search']);
+    ).toEqual([
+      'read_tool_result',
+      'search_history',
+      'text_to_speech',
+      'web_fetch',
+      'web_search',
+    ]);
     await fixture
       .signedPost(JSON.stringify(fixture.payload('/help')))
       .expect(200);

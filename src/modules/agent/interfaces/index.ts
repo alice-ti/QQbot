@@ -5,6 +5,7 @@ export type {
   AgentMessageRole,
   AgentToolCall,
   AgentUsage,
+  AgentReasoningEffort,
 } from './agent-message.interface.js';
 export type { AgentProvider } from './agent-provider.interface.js';
 export type {
@@ -13,4 +14,6 @@ export type {
   AgentToolContext,
   AgentToolDefinition,
   AgentToolResult,
+  AgentToolError,
+  AgentToolErrorCode,
 } from './agent-tool.interface.js';

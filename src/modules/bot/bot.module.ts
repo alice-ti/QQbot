@@ -15,6 +15,10 @@ import { ReplyDeliveryService } from './replies/reply-delivery.service.js';
 import { RateLimitModule } from '../rate-limit/rate-limit.module.js';
 import { ConversationTaskService } from './conversations/conversation-task.service.js';
 import { HistoryModule } from '../history/history.module.js';
+import { AgentSettingsCommandHandler } from './handlers/agent-settings-command.handler.js';
+import { ConversationMessageQueueService } from './conversations/conversation-message-queue.service.js';
+import { BotStreamingReplyService } from './replies/bot-streaming-reply.service.js';
+import { QqStreamService } from './api/qq-stream.service.js';
 
 @Module({
   imports: [
@@ -32,9 +36,13 @@ import { HistoryModule } from '../history/history.module.js';
     BotMessageHandlerService,
     BotMessageParserService,
     BotReplyService,
+    BotStreamingReplyService,
+    QqStreamService,
     GroupConversationService,
     ReplyDeliveryService,
     ConversationTaskService,
+    ConversationMessageQueueService,
+    AgentSettingsCommandHandler,
     TTSCommandHandler,
   ],
   exports: [BotService, BotEventService],

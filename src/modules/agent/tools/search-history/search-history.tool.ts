@@ -13,10 +13,13 @@ import type {
   GroupHistorySearchResult,
 } from '../../../history/group-history.service.js';
 import { AgentToolRegistryService } from '../agent-tool-registry.service.js';
+import { toolErrorResult } from '../tool-error-result.js';
+import { invalidToolArguments } from '../tool-arguments-validator.js';
 import type {
   AgentTool,
   AgentToolContext,
   AgentToolResult,
+  AgentToolErrorCode,
 } from '../../interfaces/index.js';
 import {
   estimateTextTokens,
@@ -59,6 +62,7 @@ export class SearchHistoryTool implements AgentTool, OnModuleInit {
         },
         query: {
           type: 'string' as const,
+          maxLength: 200,
           description:
             'Optional keyword or phrase to find in the selected history, up to 200 characters.',
         },
@@ -72,6 +76,8 @@ export class SearchHistoryTool implements AgentTool, OnModuleInit {
         },
         limit: {
           type: 'integer' as const,
+          minimum: 1,
+          maximum: 10,
           description:
             'Maximum number of matching conversation turns or group messages, from 1 to 10.',
         },
@@ -108,8 +114,21 @@ export class SearchHistoryTool implements AgentTool, OnModuleInit {
   ): Promise<AgentToolResult> {
     throwIfAborted(context?.signal);
     if (!context?.sessionKey?.trim()) {
-      return this.error('当前会话不可用，无法读取历史记录。');
+      return this.error(
+        '当前会话不可用，无法读取历史记录。',
+        undefined,
+        'NOT_AVAILABLE',
+      );
     }
+    const invalid = invalidToolArguments(this.definition, args);
+    if (invalid)
+      return this.error(
+        invalid.error!.message,
+        undefined,
+        'INVALID_ARGS',
+        false,
+        invalid.error!.details,
+      );
 
     let request: SearchHistoryRequest;
     try {
@@ -117,12 +136,18 @@ export class SearchHistoryTool implements AgentTool, OnModuleInit {
     } catch (error) {
       return this.error(
         error instanceof Error ? error.message : '历史查询参数无效。',
+        undefined,
+        'INVALID_ARGS',
       );
     }
 
     const { scope, ...filters } = request;
     if (scope === 'group' && !context.groupOpenid?.trim()) {
-      return this.error('群聊记录只能在当前群内查询，私聊无法读取。', scope);
+      return this.error(
+        '群聊记录只能在当前群内查询，私聊无法读取。',
+        scope,
+        'NOT_AVAILABLE',
+      );
     }
     try {
       const result =
@@ -154,6 +179,8 @@ export class SearchHistoryTool implements AgentTool, OnModuleInit {
           ? '群聊档案暂时不可用，请根据已有信息回答，不要编造群内讨论。'
           : '会话档案暂时不可用，请根据当前对话回答，不要编造过去的内容。',
         scope,
+        'UPSTREAM_ERROR',
+        true,
       );
     }
   }
@@ -359,14 +386,23 @@ export class SearchHistoryTool implements AgentTool, OnModuleInit {
     };
   }
 
-  private error(message: string, scope?: HistoryScope): AgentToolResult {
-    return {
+  private error(
+    message: string,
+    scope?: HistoryScope,
+    code: AgentToolErrorCode = 'INVALID_ARGS',
+    retryable = false,
+    details?: unknown,
+  ): AgentToolResult {
+    return toolErrorResult(code, message, {
+      retryable,
+      details,
       content: this.boundedFallback({
         available: false,
         ...(scope ? { scope } : {}),
         message,
+        error: { code, message, retryable },
       }),
-    };
+    });
   }
 
   private excerpt(value: string, maxTokens: number, query?: string): string {

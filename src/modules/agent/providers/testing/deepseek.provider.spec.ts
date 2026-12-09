@@ -1,8 +1,14 @@
+import { jest } from '@jest/globals';
 import { ConfigService } from '@nestjs/config';
-import { of } from 'rxjs';
-import { DeepSeekProvider } from './deepseek.provider.js';
-import { AgentModelService } from '../models/agent-model.service.js';
-import type { AgentMessage, AgentToolDefinition } from '../interfaces/index.js';
+import { of, throwError } from 'rxjs';
+import { DeepSeekProvider } from '../deepseek.provider.js';
+import { AgentRequestRetryService } from '../agent-request-retry.service.js';
+import { AgentModelService } from '../../models/agent-model.service.js';
+import type {
+  AgentMessage,
+  AgentToolDefinition,
+} from '../../interfaces/index.js';
+import type { AgentCompletionOptions } from '../../interfaces/agent-message.interface.js';
 
 describe('DeepSeekProvider', () => {
   let originalModel: string | undefined;
@@ -12,6 +18,8 @@ describe('DeepSeekProvider', () => {
   });
 
   afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
     if (originalModel === undefined) delete process.env['deepseek.model'];
     else process.env['deepseek.model'] = originalModel;
   });
@@ -258,6 +266,140 @@ describe('DeepSeekProvider', () => {
     await expect(
       provider.complete([{ role: 'user', content: 'hello' }], []),
     ).rejects.toThrow('unknown-model');
+    expect(calls).toBe(0);
+  });
+
+  it.each([undefined, 'none', 'low', 'high', 'max'] as const)(
+    'forwards explicit reasoning effort %s without adding an output cap',
+    async (reasoningEffort) => {
+      const config = createConfig();
+      const bodies: unknown[] = [];
+      const provider = new DeepSeekProvider(
+        {
+          post: (_url: string, body: unknown) => {
+            bodies.push(body);
+            return of({
+              data: {
+                choices: [{ message: { role: 'assistant', content: 'ok' } }],
+              },
+            });
+          },
+        } as never,
+        config,
+        new AgentModelService(config),
+      );
+      await provider.complete([{ role: 'user', content: 'hello' }], [], {
+        reasoningEffort,
+      });
+      expect(bodies[0]).not.toHaveProperty('max_tokens');
+      if (reasoningEffort) {
+        expect(bodies[0]).toHaveProperty('reasoning_effort', reasoningEffort);
+      } else {
+        expect(bodies[0]).not.toHaveProperty('reasoning_effort');
+      }
+    },
+  );
+
+  it.each(['transport', 'empty choices'])(
+    'retries %s with the same model, effort, and message snapshot',
+    async (failureKind) => {
+      jest.useFakeTimers();
+      const config = createConfig();
+      const bodies: unknown[] = [];
+      const options: AgentCompletionOptions = { reasoningEffort: 'low' };
+      const provider = new DeepSeekProvider(
+        {
+          post: (_url: string, body: unknown) => {
+            bodies.push(structuredClone(body));
+            if (bodies.length === 1) {
+              config.set('deepseek.model', 'other-model');
+              options.reasoningEffort = 'max';
+              return failureKind === 'transport'
+                ? throwError(() =>
+                    Object.assign(new Error('reset'), { code: 'ECONNRESET' }),
+                  )
+                : of({ data: { choices: [] } });
+            }
+            return of({
+              data: {
+                choices: [{ message: { role: 'assistant', content: 'ok' } }],
+              },
+            });
+          },
+        } as never,
+        config,
+        new AgentModelService(config),
+        new AgentRequestRetryService(config),
+      );
+      const completion = provider.complete(
+        [{ role: 'user', content: 'hello' }],
+        [],
+        options,
+      );
+      await jest.advanceTimersByTimeAsync(250);
+      await expect(completion).resolves.toMatchObject({
+        message: { content: 'ok' },
+      });
+      expect(bodies).toHaveLength(2);
+      expect(bodies[0]).toEqual(bodies[1]);
+      expect(bodies[1]).toMatchObject({
+        model: 'test-model',
+        reasoning_effort: 'low',
+      });
+      expect(bodies[1]).not.toHaveProperty('max_tokens');
+    },
+  );
+
+  it.each(['length', 'content_filter'])(
+    'returns a %s response without retrying an empty message',
+    async (finishReason) => {
+      const config = createConfig();
+      let calls = 0;
+      const provider = new DeepSeekProvider(
+        {
+          post: () => {
+            calls += 1;
+            return of({
+              data: {
+                choices: [
+                  {
+                    message: { role: 'assistant', content: null },
+                    finish_reason: finishReason,
+                  },
+                ],
+              },
+            });
+          },
+        } as never,
+        config,
+        new AgentModelService(config),
+        new AgentRequestRetryService(config),
+      );
+      await expect(
+        provider.complete([{ role: 'user', content: 'hello' }], []),
+      ).resolves.toMatchObject({ finishReason });
+      expect(calls).toBe(1);
+    },
+  );
+
+  it('honors an expired deadline before starting HTTP, including without a retry service', async () => {
+    const config = createConfig();
+    let calls = 0;
+    const provider = new DeepSeekProvider(
+      {
+        post: () => {
+          calls += 1;
+          return of({ data: {} });
+        },
+      } as never,
+      config,
+      new AgentModelService(config),
+    );
+    await expect(
+      provider.complete([{ role: 'user', content: 'hello' }], [], {
+        deadlineAt: 0,
+      }),
+    ).rejects.toMatchObject({ name: 'TimeoutError' });
     expect(calls).toBe(0);
   });
 });

@@ -29,6 +29,7 @@ describe('BotService', () => {
               ({
                 'qq.appId': 'test-app',
                 'qq.secret': 'test-secret',
+                'qq.apiBaseUrl': 'https://api.sgroup.qq.com',
                 'qq.apiTimeoutMs': 15_000,
                 'qq.uploadTimeoutMs': 30_000,
               })[key],

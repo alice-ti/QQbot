@@ -160,6 +160,113 @@ describe('ConversationTaskService', () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
+  it('assigns an execution deadline and unique trace when work actually starts', async () => {
+    const service = createService(500);
+    const contexts: { deadlineAt: number; traceId: string }[] = [];
+    await service.enqueue('one', async (context) => {
+      contexts.push(context);
+      expect(context.deadlineAt).toBeGreaterThanOrEqual(Date.now());
+      expect(context.deadlineAt).toBeLessThanOrEqual(Date.now() + 500);
+    });
+    await service.enqueue('two', async (context) => {
+      contexts.push(context);
+    });
+    expect(contexts[0].traceId).toMatch(/^[a-f0-9-]{36}$/);
+    expect(contexts[0].traceId).not.toBe(contexts[1].traceId);
+  });
+
+  it('finishes the trace promptly on stop even when work ignores cancellation', async () => {
+    const config = new ConfigService({ qq: { taskTimeoutMs: 1_000 } });
+    const finished: unknown[][] = [];
+    const service = new ConversationTaskService(config, {
+      finish: (...args: unknown[]) => finished.push(args),
+    } as never);
+    const started = deferred();
+    const ignored = deferred();
+    let traceId: string;
+    const task = service.enqueue('one', async (context) => {
+      traceId = context.traceId;
+      started.resolve();
+      await ignored.promise;
+    });
+    await started.promise;
+    service.stop('one');
+    await expect(task).resolves.toMatchObject({ status: 'cancelled' });
+    expect(finished).toEqual([
+      [
+        traceId!,
+        'cancelled',
+        expect.objectContaining({
+          errorCode: 'AbortError',
+          queueWaitMs: expect.any(Number),
+        }),
+      ],
+    ]);
+    ignored.resolve();
+  });
+
+  it('rejects tasks beyond the shared pending capacity without starting them', async () => {
+    const service = new ConversationTaskService(
+      new ConfigService({ qq: { maxPendingMessages: 1 } }),
+    );
+    const started = deferred();
+    const finish = deferred();
+    const active = service.enqueue('one', async () => {
+      started.resolve();
+      await finish.promise;
+    });
+    await started.promise;
+    const rejected = jest.fn(async () => undefined);
+    await expect(service.enqueue('two', rejected)).resolves.toMatchObject({
+      status: 'failed',
+      error: expect.objectContaining({ name: 'ConversationQueueFullError' }),
+    });
+    expect(rejected).not.toHaveBeenCalled();
+    finish.resolve();
+    await active;
+    await expect(service.enqueue('two', rejected)).resolves.toEqual({
+      status: 'completed',
+    });
+    expect(rejected).toHaveBeenCalledTimes(1);
+  });
+
+  it('reserves bounded control capacity when the ordinary queue is full', async () => {
+    const service = new ConversationTaskService(
+      new ConfigService({
+        qq: { maxPendingMessages: 1, maxPendingControlMessages: 1 },
+      }),
+    );
+    const ordinaryStarted = deferred();
+    const ordinaryFinish = deferred();
+    const controlStarted = deferred();
+    const controlFinish = deferred();
+    const ordinary = service.enqueue('ordinary', async () => {
+      ordinaryStarted.resolve();
+      await ordinaryFinish.promise;
+    });
+    await ordinaryStarted.promise;
+    const control = service.enqueue(
+      'control',
+      async () => {
+        controlStarted.resolve();
+        await controlFinish.promise;
+      },
+      { control: true },
+    );
+    await controlStarted.promise;
+    await expect(
+      service.enqueue('extra-control', async () => undefined, {
+        control: true,
+      }),
+    ).resolves.toMatchObject({
+      status: 'failed',
+      error: expect.objectContaining({ name: 'ConversationQueueFullError' }),
+    });
+    ordinaryFinish.resolve();
+    controlFinish.resolve();
+    await Promise.all([ordinary, control]);
+  });
+
   it('drains accepted work and returns promptly after an uncooperative task is stopped', async () => {
     const service = createService();
     const started = deferred();

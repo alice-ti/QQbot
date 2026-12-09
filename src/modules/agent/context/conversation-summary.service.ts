@@ -54,6 +54,11 @@ export class ConversationSummaryService {
     const completion = await this.provider.complete(summaryMessages, [], {
       model: profile.model,
       maxTokens: profile.summaryTokenLimit,
+      ...(profile.reasoningEffort === undefined
+        ? {}
+        : {
+            reasoningEffort: profile.reasoningEffort,
+          }),
       ...(signal ? { signal } : {}),
     });
     throwIfAborted(signal);

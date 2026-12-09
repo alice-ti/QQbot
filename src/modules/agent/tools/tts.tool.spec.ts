@@ -29,9 +29,9 @@ describe('TtsTool', () => {
       tool.execute({ text: '你好', voice: 'unknown voice' }, {
         sendTts,
       } as never),
-    ).resolves.toEqual({
-      content:
-        '未找到匹配的 MiniMax 音色。请使用官方音色名称、voice ID，或更具体地描述想要的音色。',
+    ).resolves.toMatchObject({
+      isError: true,
+      error: { code: 'INVALID_ARGS', retryable: false },
     });
     expect(sendTts).not.toHaveBeenCalled();
   });

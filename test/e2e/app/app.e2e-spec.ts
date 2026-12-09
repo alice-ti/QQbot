@@ -4,12 +4,17 @@ import request from 'supertest';
 import { AppModule } from '../../../src/app.module.js';
 import { BotService } from '../../../src/modules/bot/api/bot.service.js';
 import { ConfigService } from '@nestjs/config';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { QQ_TEST_SECRET } from '../../shared/qq-webhook.fixture.js';
 
 describe('AppController (e2e)', () => {
   let app: INestApplication;
+  let storageDirectory: string;
 
   beforeEach(async () => {
+    storageDirectory = await mkdtemp(join(tmpdir(), 'qq-app-e2e-'));
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     })
@@ -19,10 +24,15 @@ describe('AppController (e2e)', () => {
           ({
             'qq.secret': QQ_TEST_SECRET,
             'qq.appId': 'test-app',
+            'qq.apiBaseUrl': 'https://api.sgroup.qq.com',
             'qq.groupFollowUpMs': 300_000,
             'qq.maxActiveMembers': 1_000,
             'qq.apiTimeoutMs': 15_000,
             'qq.uploadTimeoutMs': 30_000,
+            'history.storageDir': join(storageDirectory, 'conversations'),
+            'groupHistory.storageDir': join(storageDirectory, 'groups'),
+            'memory.storageDir': join(storageDirectory, 'memory'),
+            'toolResults.storageDir': join(storageDirectory, 'tool-results'),
             'deepseek.baseUrl': 'https://api.deepseek.com',
             'deepseek.model': 'deepseek-v4-pro',
             'deepseek.timeoutMs': 30_000,
@@ -48,7 +58,8 @@ describe('AppController (e2e)', () => {
   });
 
   afterEach(async () => {
-    await app.close();
+    await app?.close();
+    await rm(storageDirectory, { recursive: true, force: true });
   });
 
   it('/ (GET)', () => {

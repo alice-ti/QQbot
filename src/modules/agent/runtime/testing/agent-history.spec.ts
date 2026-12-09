@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { ConfigService } from '@nestjs/config';
 import { ConversationHistoryService } from '../../../history/conversation-history.service.js';
 import { AgentService } from '../agent.service.js';
+import { AgentToolExecutorService } from '../agent-tool-executor.service.js';
 import { AgentToolRegistryService } from '../../tools/agent-tool-registry.service.js';
 import { AgentUsageLogger } from '../../context/agent-usage-logger.service.js';
 import { ConversationContextService } from '../../context/conversation-context.service.js';
@@ -69,6 +70,7 @@ describe('Agent history integration', () => {
         usage,
         models,
         history,
+        new AgentToolExecutorService(registry, usage, config),
       ),
     };
   };

@@ -158,6 +158,10 @@ describe('QQ webhook (e2e)', () => {
         userOpenid: 'user-1',
         messageId: 'private-1',
         signal: expect.any(AbortSignal),
+        deadlineAt: expect.any(Number),
+        traceId: expect.any(String),
+        onContentDelta: expect.any(Function),
+        onRoundStart: expect.any(Function),
       },
     ]);
     expect(fixture.privateReplies).toEqual([
@@ -249,6 +253,10 @@ describe('QQ webhook (e2e)', () => {
         userOpenid: 'user-1',
         messageId: 'private-image-1',
         signal: expect.any(AbortSignal),
+        deadlineAt: expect.any(Number),
+        traceId: expect.any(String),
+        onContentDelta: expect.any(Function),
+        onRoundStart: expect.any(Function),
         images: [
           {
             contentType: 'image/png',

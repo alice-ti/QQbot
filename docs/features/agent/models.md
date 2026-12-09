@@ -34,7 +34,15 @@ summaryInputTokenBudget = contextWindowTokens - summaryTokenLimit - contextSafet
 
 `AgentService.reply()` 在本次对话开始时调用解析器，生成冻结的规格对象。随后显式将它传给上下文组装、摘要流程、工具交互后的预算检查和最终回答。主回复使用规格中的模型标识；摘要额外传递摘要输出上限，避免同一次对话在处理中重新解析而混用模型或预算。
 
-下一次对话会重新解析当时可读取的配置。编辑项目配置文件仍需重新构建并重启应用；当前没有运行时模型切换接口。上下文与摘要服务在没有显式传入规格时也可自行解析，但正常 Agent 对话链路传递同一个对象。
+下一次对话会重新解析当时可读取的配置与当前会话选择。编辑部署配置仍需重新构建并重启应用；QQ 本地会话命令见下节。上下文与摘要服务在没有显式传入规格时也可自行解析，但正常 Agent 对话链路传递同一个对象。
+
+## 会话级模型与思考选择
+
+QQ 本地命令 `/MODEL` 查询当前及已登记模型，`/MODEL 模型名` 为当前会话选择模型，`/MODEL default` 恢复配置默认。只允许内置或显式登记且规格有效的模型；不能用命令切换服务商连接或凭据。
+
+`/EFFORT none|low|high|max` 显式选择推理强度，`/EFFORT default` 恢复默认；不带参数时查看当前选择。`deepseek.reasoningEffort` 是可选部署默认值，省略时不发送 `reasoning_effort`，沿用服务商行为。`none` 表示关闭思考，其他值由当前适配器映射。
+
+选择按现有群成员或私聊会话 key 隔离，不清除已保存的对话；在下一次 Agent 请求生效，同一次请求的模型、强度及预算保持冻结。摘要沿用该请求的模型和强度。设置只保存在有容量与空闲期限约束的进程内，重启恢复部署默认；活跃记忆检查点不保存这些设置。
 
 ## 当前接入关系
 
@@ -43,6 +51,8 @@ summaryInputTokenBudget = contextWindowTokens - summaryTokenLimit - contextSafet
 - [AgentModule](../../../src/modules/agent/agent.module.ts) 将 `AGENT_PROVIDER` 绑定到 `DeepSeekProvider`，主回复与摘要共用这个注入入口。
 - [AgentModelService](../../../src/modules/agent/models/agent-model.service.ts) 目前从 `deepseek.model` 和 `deepseek.modelProfiles` 解析模型及规格。配置命名空间仍与当前接入关联，尚无通用的 Provider 配置选择层。
 - [DeepSeekProvider](../../../src/modules/agent/providers/deepseek.provider.ts) 从 `deepseek` 配置读取连接地址、凭据和超时，将调用选项中的模型与输出上限转换成远端协议字段。
+
+主回复有正文接收器时使用服务商 SSE，摘要等未提供接收器的调用继续读取完整 JSON。思考内容仅用于模型内部工具交互，流式正文、取消和重试规则见 [流式回复](./streaming.md)。
 
 | 当前配置键               | 用途                                                     |
 | ------------------------ | -------------------------------------------------------- |

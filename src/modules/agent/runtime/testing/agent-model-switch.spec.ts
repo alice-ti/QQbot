@@ -1,6 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import { of } from 'rxjs';
 import { AgentService } from '../agent.service.js';
+import { AgentToolExecutorService } from '../agent-tool-executor.service.js';
 import { AgentToolRegistryService } from '../../tools/agent-tool-registry.service.js';
 import { AgentUsageLogger } from '../../context/agent-usage-logger.service.js';
 import { estimateMessagesTokens } from '../../context/agent-token-estimator.js';
@@ -82,6 +83,7 @@ describe('Agent model switching', () => {
       usage,
       models,
       { appendTurn: async () => undefined } as never,
+      new AgentToolExecutorService(tools, usage, config),
     );
     return { agent, config, memory, models, requests, tools };
   };

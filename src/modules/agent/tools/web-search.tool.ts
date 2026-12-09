@@ -6,8 +6,11 @@ import type {
   AgentToolResult,
 } from '../interfaces/index.js';
 import { WebSearchService } from '../../search/web-search.service.js';
+import type { WebSearchResponse } from '../../search/interfaces/web-search.interface.js';
 import { ConfigService } from '@nestjs/config';
 import { throwIfAborted } from '../../../common/cancellation.js';
+import { invalidToolArguments } from './tool-arguments-validator.js';
+import { toolErrorResult } from './tool-error-result.js';
 
 interface WebSearchArgs {
   query?: string;
@@ -25,10 +28,13 @@ export class WebSearchTool implements AgentTool, OnModuleInit {
       properties: {
         query: {
           type: 'string' as const,
+          minLength: 1,
           description: 'A concise web search query.',
         },
         count: {
           type: 'integer' as const,
+          minimum: 1,
+          maximum: 5,
           description: 'Number of results to request, from 1 to 5.',
         },
       },
@@ -54,42 +60,58 @@ export class WebSearchTool implements AgentTool, OnModuleInit {
     this.registry.register(this);
   }
 
+  isConcurrencySafe(): boolean {
+    return true;
+  }
+
   async execute(
     args: unknown,
     context?: AgentToolContext,
   ): Promise<AgentToolResult> {
     throwIfAborted(context?.signal);
+    const invalid = invalidToolArguments(this.definition, args);
+    if (invalid) return invalid;
     const input = (args ?? {}) as WebSearchArgs;
     const query = input.query?.trim();
     if (!query) {
-      return { content: JSON.stringify({ error: 'query is required' }) };
+      return toolErrorResult('INVALID_ARGS', 'query is required');
     }
     if (query.length > this.maxQueryLength) {
-      return {
-        content: JSON.stringify({
-          error: `query must be at most ${this.maxQueryLength} characters`,
-        }),
-      };
+      return toolErrorResult(
+        'INVALID_ARGS',
+        `query must be at most ${this.maxQueryLength} characters`,
+      );
     }
 
     const requestedCount = Number.isInteger(input.count)
       ? input.count
       : this.maxResults;
     const count = Math.min(Math.max(requestedCount, 1), this.maxResults);
-    const response = await this.searchService.search({
-      query,
-      count,
-      ...(context?.signal ? { signal: context.signal } : {}),
-    });
+    let response: WebSearchResponse;
+    try {
+      response = await this.searchService.search({
+        query,
+        count,
+        ...(context?.signal ? { signal: context.signal } : {}),
+      });
+    } catch {
+      throwIfAborted(context?.signal);
+      return toolErrorResult(
+        'UPSTREAM_ERROR',
+        'Web search is temporarily unavailable.',
+        { retryable: true },
+      );
+    }
     throwIfAborted(context?.signal);
     if (response.error) {
-      return {
-        content: JSON.stringify({
-          available: false,
-          message:
-            'Web search is temporarily unavailable. Do not invent search results; answer from existing knowledge and clearly state that live search was unavailable.',
-        }),
-      };
+      const unavailable =
+        response.error === 'web search is disabled' ||
+        response.error === 'no configured web search provider';
+      return toolErrorResult(
+        unavailable ? 'NOT_AVAILABLE' : 'UPSTREAM_ERROR',
+        'Web search is temporarily unavailable. Do not invent search results; answer from existing knowledge and clearly state that live search was unavailable.',
+        { retryable: !unavailable },
+      );
     }
 
     return {

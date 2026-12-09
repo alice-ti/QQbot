@@ -7,6 +7,67 @@ import { WebSearchTool } from './web-search.tool.js';
 import { ConversationTaskService } from '../../bot/conversations/conversation-task.service.js';
 
 describe('WebSearchTool', () => {
+  it.each([
+    { query: 12 },
+    { query: 'valid', count: '2' },
+    { query: 'valid', count: 0 },
+  ])(
+    'rejects invalid arguments without contacting search: %j',
+    async (args) => {
+      const search = jest.fn();
+      const tool = new WebSearchTool(
+        new AgentToolRegistryService(),
+        { search } as never,
+        new ConfigService(),
+      );
+      const result = await tool.execute(args);
+      expect(result).toMatchObject({
+        isError: true,
+        error: { code: 'INVALID_ARGS', retryable: false },
+      });
+      expect(search).not.toHaveBeenCalled();
+    },
+  );
+
+  it('marks temporary search failures retryable while keeping disabled search permanent', async () => {
+    const search = jest
+      .fn<() => Promise<never>>()
+      .mockRejectedValue(new Error('private upstream details'));
+    const tool = new WebSearchTool(
+      new AgentToolRegistryService(),
+      { search } as never,
+      new ConfigService(),
+    );
+    const failed = await tool.execute({ query: 'query' });
+    expect(failed).toMatchObject({
+      isError: true,
+      error: { code: 'UPSTREAM_ERROR', retryable: true },
+    });
+    expect(failed.content).not.toContain('private upstream');
+    const disabled = new WebSearchTool(
+      new AgentToolRegistryService(),
+      { search: async () => ({ error: 'web search is disabled' }) } as never,
+      new ConfigService(),
+    );
+    expect((await disabled.execute({ query: 'query' })).error).toMatchObject({
+      code: 'NOT_AVAILABLE',
+      retryable: false,
+    });
+  });
+  it('opts into concurrent execution without exposing scheduling metadata to the model', () => {
+    const registry = new AgentToolRegistryService();
+    const tool = new WebSearchTool(registry, {} as never, new ConfigService());
+    tool.onModuleInit();
+
+    expect(registry.isConcurrencySafe('web_search', { query: 'query' })).toBe(
+      true,
+    );
+    expect(registry.getDefinitions()).toEqual([tool.definition]);
+    expect(registry.getDefinitions()[0]).not.toHaveProperty(
+      'isConcurrencySafe',
+    );
+  });
+
   it('keeps direct execution without a cancellation context compatible', async () => {
     const search = jest.fn(async () => ({
       provider: 'tavily',

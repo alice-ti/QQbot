@@ -1,6 +1,8 @@
 import type { INestApplication } from '@nestjs/common';
 import { jest } from '@jest/globals';
 import { ConfigService } from '@nestjs/config';
+import { HttpService } from '@nestjs/axios';
+import { of } from 'rxjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +16,7 @@ import { TTSCommandHandler } from '../../../../src/modules/bot/handlers/tts-comm
 import type { CommandHandler } from '../../../../src/modules/bot/interfaces/command-handler.interface.js';
 import { BotService } from '../../../../src/modules/bot/api/bot.service.js';
 import { TtsService } from '../../../../src/modules/tts/tts.service.js';
+import type { QqStreamFrame } from '../../../../src/modules/bot/api/qq-stream-session.js';
 import {
   QQ_TEST_SECRET,
   QQ_TEST_TIMESTAMP,
@@ -40,6 +43,7 @@ class WebhookFixture {
   agentWork!: Promise<void> | undefined;
   commandStarted!: (() => void) | undefined;
   agentStarted!: ((request: AgentRequest) => void) | undefined;
+  agentStream!: ((request: AgentRequest) => Promise<void>) | undefined;
   clearWork!: Promise<void> | undefined;
   clearStarted!: (() => void) | undefined;
   requestSpeech!: boolean;
@@ -48,6 +52,8 @@ class WebhookFixture {
   agentReply!: string;
   voiceSequences!: number[];
   textSequences!: number[];
+  nativeFrames!: QqStreamFrame[];
+  nativeTexts!: Map<string, string>;
   payload = (content = 'hello') => ({
     op: 0,
     t: 'GROUP_AT_MESSAGE_CREATE',
@@ -83,6 +89,7 @@ class WebhookFixture {
     this.agentWork = undefined;
     this.commandStarted = undefined;
     this.agentStarted = undefined;
+    this.agentStream = undefined;
     this.clearWork = undefined;
     this.clearStarted = undefined;
     this.requestSpeech = false;
@@ -91,12 +98,16 @@ class WebhookFixture {
     this.agentReply = 'Agent reply';
     this.voiceSequences = [];
     this.textSequences = [];
+    this.nativeFrames = [];
+    this.nativeTexts = new Map();
     await this.createApp();
   }
 
   async createApp(
     userRateLimitMax = 0,
     taskTimeoutMs = 120_000,
+    messageHandlingMode = 'queue',
+    maxPendingMessages = 1_000,
   ): Promise<void> {
     const handler: CommandHandler = {
       handle: async ({ content }) => {
@@ -112,6 +123,7 @@ class WebhookFixture {
           ({
             'qq.secret': QQ_TEST_SECRET,
             'qq.appId': 'test-app',
+            'qq.apiBaseUrl': 'https://api.sgroup.qq.com',
             'qq.groupFollowUpMs': 300_000,
             'qq.maxActiveMembers': 1_000,
             'qq.apiTimeoutMs': 15_000,
@@ -119,8 +131,15 @@ class WebhookFixture {
             'qq.userRateLimitMax': userRateLimitMax,
             'qq.userRateLimitWindowMs': 60_000,
             'qq.taskTimeoutMs': taskTimeoutMs,
+            'qq.messageHandlingMode': messageHandlingMode,
+            'qq.maxPendingMessages': maxPendingMessages,
             'history.storageDir': join(this.historyDirectory, 'conversations'),
             'groupHistory.storageDir': join(this.historyDirectory, 'groups'),
+            'memory.storageDir': join(this.historyDirectory, 'memory'),
+            'toolResults.storageDir': join(
+              this.historyDirectory,
+              'tool-results',
+            ),
             'deepseek.baseUrl': 'https://api.deepseek.com',
             'deepseek.model': 'deepseek-v4-pro',
             'deepseek.timeoutMs': 30_000,
@@ -139,6 +158,7 @@ class WebhookFixture {
       })
       .overrideProvider(BotService)
       .useValue({
+        getValidAccessToken: async () => 'test-stream-token',
         sendMessage: async (_group: string, message: BaseMessage) => {
           if (
             this.failReplySequence !== undefined &&
@@ -179,6 +199,7 @@ class WebhookFixture {
           this.agentRequests.push(agentRequest);
           this.agentMessages.push(agentRequest.content);
           this.agentStarted?.(agentRequest);
+          await this.agentStream?.(agentRequest);
           await this.agentWork;
           if (this.requestSpeech) {
             for (let index = 0; index < this.speechCount; index += 1) {
@@ -192,6 +213,27 @@ class WebhookFixture {
       .useValue(handler)
       .overrideProvider(TtsService)
       .useValue({})
+      .overrideProvider(HttpService)
+      .useValue({
+        post: (url: string, body: QqStreamFrame) => {
+          if (!url.endsWith('/stream_messages')) {
+            throw new Error('Unexpected external HTTP request in webhook test');
+          }
+          const streamKey = `${body.msg_id}:${body.msg_seq}`;
+          const previous = this.nativeTexts.get(streamKey) ?? '';
+          if (!body.content_raw.startsWith(previous)) {
+            throw new Error('QQ 40007: published stream prefix cannot change');
+          }
+          if (Object.hasOwn(body, 'event_id')) {
+            throw new Error(
+              'QQ stream msg_id and event_id are mutually exclusive',
+            );
+          }
+          this.nativeTexts.set(streamKey, body.content_raw);
+          this.nativeFrames.push(body);
+          return of({ data: { id: 'native-test-message' } });
+        },
+      })
       .compile();
 
     this.app = module.createNestApplication({ rawBody: true, logger: false });
@@ -199,9 +241,18 @@ class WebhookFixture {
     await this.app.init();
   }
 
-  async enableRateLimit(maxRequests = 2): Promise<void> {
+  async enableRateLimit(
+    maxRequests = 2,
+    messageHandlingMode = 'queue',
+    maxPendingMessages = 1_000,
+  ): Promise<void> {
     await this.app.close();
-    await this.createApp(maxRequests);
+    await this.createApp(
+      maxRequests,
+      120_000,
+      messageHandlingMode,
+      maxPendingMessages,
+    );
   }
 
   signedPost(body: string) {

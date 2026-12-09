@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { throwIfAborted } from '../../../common/cancellation.js';
 import { AgentService } from '../../agent/runtime/agent.service.js';
 import { GroupHistoryService } from '../../history/group-history.service.js';
@@ -14,6 +14,15 @@ import {
   GROUP_REPLY_LIMIT,
 } from '../replies/bot-reply.service.js';
 import { ReplyDeliveryService } from '../replies/reply-delivery.service.js';
+import { AgentSettingsCommandHandler } from './agent-settings-command.handler.js';
+import { BotStreamingReplyService } from '../replies/bot-streaming-reply.service.js';
+import type { AgentFollowUp } from '../../agent/runtime/agent-follow-up.js';
+
+export interface BotMessageHandleOptions {
+  deadlineAt?: number;
+  traceId?: string;
+  takeFollowUp?: () => AgentFollowUp[];
+}
 
 @Injectable()
 export class BotMessageHandlerService {
@@ -27,32 +36,33 @@ export class BotMessageHandlerService {
     private readonly replyDelivery: ReplyDeliveryService,
     private readonly replies: BotReplyService,
     ttsHandler: TTSCommandHandler,
+    @Optional() private readonly settingsCommands?: AgentSettingsCommandHandler,
+    @Optional() private readonly streamingReplies?: BotStreamingReplyService,
   ) {
     this.commandHandlers = new Map<BotCommand, CommandHandler>([
       [BotCommand.TTS, ttsHandler],
     ]);
   }
 
-  async handle(message: BotMessage, signal: AbortSignal): Promise<void> {
+  async handle(
+    message: BotMessage,
+    signal: AbortSignal,
+    options: BotMessageHandleOptions = {},
+  ): Promise<void> {
     throwIfAborted(signal);
-    const { id, peerId, userOpenid, content, images } = message;
+    const settingsReply = this.settingsCommands?.replyFor(message);
+    if (settingsReply !== undefined) {
+      await this.replies.sendControlReply(message, settingsReply, signal);
+      return;
+    }
+    const { id, peerId, content } = message;
     const conversationKey = getBotConversationKey(message);
     if (await this.handleControlCommand(message, conversationKey, signal)) {
       return;
     }
 
     if (message.scope === 'user') {
-      const reply = await this.agentService.reply({
-        scope: 'user',
-        content,
-        userOpenid,
-        messageId: id,
-        signal,
-        ...(images.length > 0 ? { images } : {}),
-      });
-      throwIfAborted(signal);
-      this.replies.queueReply(conversationKey, reply);
-      await this.replies.sendQueuedReply(message, conversationKey, 0, signal);
+      await this.handleAgentMessage(message, conversationKey, signal, options);
       return;
     }
 
@@ -75,43 +85,86 @@ export class BotMessageHandlerService {
       return;
     }
 
+    await this.handleAgentMessage(message, conversationKey, signal, options);
+  }
+
+  private async handleAgentMessage(
+    message: BotMessage,
+    conversationKey: string,
+    signal: AbortSignal,
+    options: BotMessageHandleOptions,
+  ): Promise<void> {
     let messageSequence = 0;
-    const agentContent = await this.getAgentContent(message, signal);
-    const reply = await this.agentService.reply({
-      content: agentContent,
-      scope: userOpenid ? 'group-member' : 'group',
-      groupOpenid: peerId,
-      messageId: id,
-      userOpenid,
-      signal,
-      ...(images.length > 0 ? { images } : {}),
-      sendTts: (text, voiceId) => {
-        throwIfAborted(signal);
-        // Reserve two slots for text and, if needed, the continuation hint.
-        if (messageSequence >= GROUP_REPLY_LIMIT - 2) {
-          return Promise.reject(new Error('当前消息的语音回复次数已达上限。'));
-        }
-        return this.botService.sendTTSMessage(
-          peerId,
-          {
-            msg_type: 7,
-            content: text,
-            msg_id: id,
-            msg_seq: ++messageSequence,
-          },
-          voiceId,
-          signal,
-        );
-      },
-    });
-    throwIfAborted(signal);
-    this.replies.queueReply(conversationKey, reply);
-    await this.replies.sendQueuedReply(
+    const stream = this.streamingReplies?.create(
       message,
       conversationKey,
-      messageSequence,
       signal,
+      {
+        getSequence: () => messageSequence,
+        reserveSequence: () => ++messageSequence,
+      },
     );
+    try {
+      const content =
+        message.scope === 'group'
+          ? await this.getAgentContent(message, signal)
+          : message.content;
+      const reply = await this.agentService.reply({
+        ...(message.scope === 'user'
+          ? {
+              scope: 'user' as const,
+              userOpenid: message.userOpenid ?? message.peerId,
+            }
+          : {
+              scope: message.userOpenid
+                ? ('group-member' as const)
+                : ('group' as const),
+              groupOpenid: message.peerId,
+              userOpenid: message.userOpenid,
+              sendTts: async (text: string, voiceId?: string) => {
+                throwIfAborted(signal);
+                if (messageSequence >= GROUP_REPLY_LIMIT - 2) {
+                  throw new Error('当前消息的语音回复次数已达上限。');
+                }
+                await this.botService.sendTTSMessage(
+                  message.peerId,
+                  {
+                    msg_type: MsgType.Media,
+                    content: text,
+                    msg_id: message.id,
+                    msg_seq: ++messageSequence,
+                  },
+                  voiceId,
+                  signal,
+                );
+              },
+            }),
+        content,
+        messageId: message.id,
+        signal,
+        ...options,
+        ...(message.images.length ? { images: message.images } : {}),
+        ...(stream
+          ? {
+              onContentDelta: (delta: string) => stream.onContentDelta(delta),
+              onRoundStart: () => stream.reset(),
+            }
+          : {}),
+      });
+      throwIfAborted(signal);
+      if (stream) await stream.finish(reply);
+      else {
+        this.replies.queueReply(conversationKey, reply);
+        await this.replies.sendQueuedReply(
+          message,
+          conversationKey,
+          messageSequence,
+          signal,
+        );
+      }
+    } finally {
+      stream?.dispose();
+    }
   }
 
   private async getAgentContent(
@@ -178,6 +231,9 @@ export class BotMessageHandlerService {
           '/STOP：停止当前任务和排队消息，清除待续发内容，结束本人的群聊续聊；保留会话记忆。',
           '/NEW 或 /CLEAR：清空当前会话记忆',
           '/MORE：继续查看长回复',
+          '/MODEL [模型名|default]：查看或切换当前会话模型',
+          '/EFFORT [none|low|high|max|default]：设置当前会话思考强度',
+          '/STATUS：查看当前或最近任务的状态',
           ...(message.scope === 'group'
             ? ['/TTS 文本：将文字转为语音（仅群聊）']
             : ['私聊暂不支持语音回复。']),

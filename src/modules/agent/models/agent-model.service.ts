@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { AgentReasoningEffort } from '../interfaces/agent-message.interface.js';
 
 export interface AgentModelProfile {
   readonly model: string;
+  readonly reasoningEffort?: AgentReasoningEffort;
   readonly contextWindowTokens: number;
   readonly outputTokenReserve: number;
   readonly summaryTokenLimit: number;
@@ -36,10 +38,11 @@ export class AgentModelService {
     this.resolve();
   }
 
-  resolve(): AgentModelProfile {
+  resolve(modelOverride?: string): AgentModelProfile {
     const configuredModel = this.configService.get<unknown>('deepseek.model');
     const model =
-      configuredModel === undefined ? 'deepseek-v4-pro' : configuredModel;
+      modelOverride ??
+      (configuredModel === undefined ? 'deepseek-v4-pro' : configuredModel);
     if (typeof model !== 'string' || !model.trim()) {
       throw new Error('deepseek.model must be a non-empty string');
     }
@@ -110,6 +113,25 @@ export class AgentModelService {
       contextSafetyMarginTokens,
       inputTokenBudget,
       summaryInputTokenBudget,
+    });
+  }
+
+  listModels(): string[] {
+    const profiles = this.configService.get<Record<string, unknown>>(
+      'deepseek.modelProfiles',
+    );
+    return [
+      ...new Set([
+        ...BUILTIN_MODEL_LIMITS.keys(),
+        ...Object.keys(profiles ?? {}),
+      ]),
+    ].filter((model) => {
+      try {
+        this.resolve(model);
+        return true;
+      } catch {
+        return false;
+      }
     });
   }
 

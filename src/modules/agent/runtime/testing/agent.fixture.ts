@@ -1,4 +1,5 @@
 import { AgentService } from '../agent.service.js';
+import { AgentToolExecutorService } from '../agent-tool-executor.service.js';
 import { AgentToolRegistryService } from '../../tools/agent-tool-registry.service.js';
 import { ConversationMemoryService } from '../../memory/conversation-memory.service.js';
 import { ConfigService } from '@nestjs/config';
@@ -65,6 +66,7 @@ export const createService = (
       appendTurn: async () => undefined,
       clear: async () => undefined,
     } as never,
+    new AgentToolExecutorService(registry, usageLogger, serviceConfig),
     imageUnderstanding,
   );
 };

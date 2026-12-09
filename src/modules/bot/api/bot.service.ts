@@ -31,6 +31,7 @@ export class BotService implements OnModuleInit {
   };
   private accessToken: string;
   private tokenExpireTime: number;
+  private readonly apiBaseUrl: string;
 
   constructor(
     private readonly ttsService: TtsService,
@@ -41,6 +42,10 @@ export class BotService implements OnModuleInit {
       appId: this.configService.get<string>('qq.appId'),
       clientSecret: this.configService.get<string>('qq.secret'),
     };
+    this.apiBaseUrl = (
+      this.configService.get<string>('qq.apiBaseUrl') ?? ''
+    ).replace(/\/$/, '');
+    if (!this.apiBaseUrl) throw new Error('qq.apiBaseUrl is required');
   }
 
   async onModuleInit() {
@@ -76,6 +81,17 @@ export class BotService implements OnModuleInit {
     }
   }
 
+  // Ordinary and native stream messages share the same cached credentials.
+  async getValidAccessToken(signal?: AbortSignal): Promise<string> {
+    throwIfAborted(signal);
+    if (this.accessToken && Date.now() < this.tokenExpireTime) {
+      return this.accessToken;
+    }
+    const token = await runWithAbort(() => this.getAccessToken(), signal);
+    throwIfAborted(signal);
+    return token;
+  }
+
   // 发送消息
   async sendMessage(
     groupOpenid: string,
@@ -100,21 +116,19 @@ export class BotService implements OnModuleInit {
     signal?: AbortSignal,
   ): Promise<QqMessageResponse> {
     throwIfAborted(signal);
-    if (!this.accessToken || Date.now() >= this.tokenExpireTime) {
-      await runWithAbort(() => this.getAccessToken(), signal);
-    }
+    const accessToken = await this.getValidAccessToken(signal);
     throwIfAborted(signal);
 
     try {
       const response = await firstValueFrom(
         this.httpService.post<QqMessageResponse>(
-          `https://api.sgroup.qq.com/v2/${scope}/${encodeURIComponent(peerId)}/messages`,
+          `${this.apiBaseUrl}/v2/${scope}/${encodeURIComponent(peerId)}/messages`,
           content,
           {
             ...(signal ? { signal } : {}),
             timeout: this.configService.get<number>('qq.apiTimeoutMs'),
             headers: {
-              Authorization: `QQBot ${this.accessToken}`,
+              Authorization: `QQBot ${accessToken}`,
             },
           },
         ),
@@ -164,19 +178,18 @@ export class BotService implements OnModuleInit {
   ): Promise<string> {
     try {
       throwIfAborted(signal);
-      if (!this.accessToken || Date.now() >= this.tokenExpireTime) {
-        await runWithAbort(() => this.getAccessToken(), signal);
-      }
+      const accessToken = await this.getValidAccessToken(signal);
       throwIfAborted(signal);
       const response = await firstValueFrom(
         this.httpService.post<{ file_info?: string }>(
-          'https://api.sgroup.qq.com/v2/groups/' +
+          this.apiBaseUrl +
+            '/v2/groups/' +
             encodeURIComponent(groupOpenid) +
             '/files',
           { file_type: 3, url: audioUrl, srv_send_msg: false },
           {
             ...(signal ? { signal } : {}),
-            headers: { Authorization: 'QQBot ' + this.accessToken },
+            headers: { Authorization: 'QQBot ' + accessToken },
             timeout: this.configService.get<number>('qq.uploadTimeoutMs'),
           },
         ),

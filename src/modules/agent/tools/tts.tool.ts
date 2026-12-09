@@ -7,6 +7,8 @@ import type {
 import { AgentToolRegistryService } from './agent-tool-registry.service.js';
 import { TtsVoiceCatalogService } from '../../tts/tts-voice-catalog.service.js';
 import { throwIfAborted } from '../../../common/cancellation.js';
+import { invalidToolArguments } from './tool-arguments-validator.js';
+import { toolErrorResult } from './tool-error-result.js';
 
 interface TtsArgs {
   text?: string;
@@ -23,6 +25,8 @@ export class TtsTool implements AgentTool, OnModuleInit {
       properties: {
         text: {
           type: 'string' as const,
+          minLength: 1,
+          maxLength: 500,
           description: '要朗读的文本，建议不超过 500 个字符',
         },
         voice: {
@@ -50,16 +54,21 @@ export class TtsTool implements AgentTool, OnModuleInit {
     context: AgentToolContext,
   ): Promise<AgentToolResult> {
     throwIfAborted(context.signal);
+    const invalid = invalidToolArguments(this.definition, args);
+    if (invalid) return invalid;
     const input = (args as TtsArgs | undefined) ?? {};
     const text = input.text?.trim();
     if (!text) {
-      return { content: '缺少要转换的文本。' };
+      return toolErrorResult('INVALID_ARGS', '缺少要转换的文本。');
     }
     if (text.length > 500) {
-      return { content: '文本过长，请控制在 500 个字符以内。' };
+      return toolErrorResult(
+        'INVALID_ARGS',
+        '文本过长，请控制在 500 个字符以内。',
+      );
     }
     if (!context.sendTts) {
-      return { content: '当前消息上下文不支持发送语音。' };
+      return toolErrorResult('NOT_AVAILABLE', '当前消息上下文不支持发送语音。');
     }
 
     let voiceId: string | undefined;
@@ -71,10 +80,10 @@ export class TtsTool implements AgentTool, OnModuleInit {
       );
       throwIfAborted(context.signal);
       if (!voice) {
-        return {
-          content:
-            '未找到匹配的 MiniMax 音色。请使用官方音色名称、voice ID，或更具体地描述想要的音色。',
-        };
+        return toolErrorResult(
+          'INVALID_ARGS',
+          '未找到匹配的 MiniMax 音色。请使用官方音色名称、voice ID，或更具体地描述想要的音色。',
+        );
       }
       voiceId = voice.voiceId;
       voiceName = voice.name ?? voice.voiceId;

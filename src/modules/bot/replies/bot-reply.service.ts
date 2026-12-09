@@ -12,7 +12,7 @@ import {
 
 // Use QQ's ordinary passive-reply quotas, regardless of group admin privileges.
 export const GROUP_REPLY_LIMIT = 5;
-const PRIVATE_REPLY_LIMIT = 4;
+export const PRIVATE_REPLY_LIMIT = 4;
 
 @Injectable()
 export class BotReplyService {
@@ -40,12 +40,21 @@ export class BotReplyService {
     content: string,
     signal?: AbortSignal,
   ): Promise<void> {
+    await this.sendTextReply(message, content, 1, signal);
+  }
+
+  async sendTextReply(
+    message: BotMessage,
+    content: string,
+    sequence: number,
+    signal?: AbortSignal,
+  ): Promise<void> {
     throwIfAborted(signal);
     const body = {
       content,
       msg_type: MsgType.Text,
       msg_id: message.id,
-      msg_seq: 1,
+      msg_seq: sequence,
     };
     if (message.scope === 'group') {
       await this.botService.sendMessage(message.peerId, body, signal);
