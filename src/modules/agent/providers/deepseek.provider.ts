@@ -3,6 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { firstValueFrom } from 'rxjs';
 import { throwIfAborted } from '../../../common/cancellation.js';
+import { AgentModelService } from '../models/agent-model.service.js';
 import type {
   AgentCompletionOptions,
   AgentCompletion,
@@ -31,22 +32,21 @@ interface DeepSeekResponse {
 export class DeepSeekProvider implements AgentProvider {
   private readonly logger = new Logger(DeepSeekProvider.name);
   private readonly baseUrl: string;
-  private readonly model: string;
   private readonly apiKey?: string;
   private readonly timeoutMs: number;
 
   constructor(
     private readonly httpService: HttpService,
     private readonly configService: ConfigService,
+    private readonly models: AgentModelService,
   ) {
     this.baseUrl = (
       this.configService.get<string>('deepseek.baseUrl') ?? ''
     ).replace(/\/$/, '');
-    this.model = this.configService.get<string>('deepseek.model') ?? '';
     this.apiKey = this.configService.get<string>('deepseek.apiKey');
     this.timeoutMs = this.configService.get<number>('deepseek.timeoutMs') ?? 0;
-    if (!this.baseUrl || !this.model) {
-      throw new Error('deepseek.baseUrl and deepseek.model are required');
+    if (!this.baseUrl) {
+      throw new Error('deepseek.baseUrl is required');
     }
     if (!Number.isSafeInteger(this.timeoutMs) || this.timeoutMs <= 0) {
       throw new Error('deepseek.timeoutMs must be a positive integer');
@@ -64,11 +64,12 @@ export class DeepSeekProvider implements AgentProvider {
     }
 
     try {
+      const model = options?.model ?? this.models.resolve().model;
       const response = await firstValueFrom(
         this.httpService.post<DeepSeekResponse>(
           `${this.baseUrl}/chat/completions`,
           {
-            model: this.model,
+            model,
             messages,
             temperature: 0.7,
             ...(options?.maxTokens ? { max_tokens: options.maxTokens } : {}),
@@ -78,7 +79,7 @@ export class DeepSeekProvider implements AgentProvider {
                     type: 'function',
                     function: tool,
                   })),
-                  tool_choice: 'auto',
+                  tool_choice: options?.toolChoice ?? 'auto',
                 }
               : {}),
           },

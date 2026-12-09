@@ -11,9 +11,17 @@ import { GroupConversationService } from './services/group-conversation.service.
 import { ReplyDeliveryService } from './services/reply-delivery.service.js';
 import { RateLimitModule } from '../rate-limit/rate-limit.module.js';
 import { ConversationTaskService } from './services/conversation-task.service.js';
+import { HistoryModule } from '../history/history.module.js';
 
 @Module({
-  imports: [ConfigModule, HttpModule, TtsModule, AgentModule, RateLimitModule],
+  imports: [
+    ConfigModule,
+    HttpModule,
+    TtsModule,
+    AgentModule,
+    RateLimitModule,
+    HistoryModule,
+  ],
   controllers: [BotController],
   providers: [
     BotService,

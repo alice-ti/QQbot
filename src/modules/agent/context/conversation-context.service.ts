@@ -3,6 +3,8 @@ import { ConfigService } from '@nestjs/config';
 import { throwIfAborted } from '../../../common/cancellation.js';
 import { ConversationMemoryService } from '../memory/conversation-memory.service.js';
 import type { AgentMessage, AgentToolDefinition } from '../interfaces/index.js';
+import { AgentModelService } from '../models/agent-model.service.js';
+import type { AgentModelProfile } from '../models/agent-model.service.js';
 import { ConversationSummaryService } from './conversation-summary.service.js';
 import {
   estimateMessagesTokens,
@@ -19,21 +21,16 @@ export interface PreparedAgentContext {
 @Injectable()
 export class ConversationContextService {
   private readonly logger = new Logger(ConversationContextService.name);
-  private readonly tokenBudget: number;
   private readonly summaryTriggerRatio: number;
 
   constructor(
     private readonly memory: ConversationMemoryService,
     private readonly summaryService: ConversationSummaryService,
     configService: ConfigService,
+    private readonly models: AgentModelService,
   ) {
-    this.tokenBudget =
-      configService.get<number>('agent.contextTokenBudget') ?? 8_000;
     this.summaryTriggerRatio =
       configService.get<number>('agent.summaryTriggerRatio') ?? 0.8;
-    if (!Number.isSafeInteger(this.tokenBudget) || this.tokenBudget <= 0) {
-      throw new Error('agent.contextTokenBudget must be a positive integer');
-    }
     if (
       !Number.isFinite(this.summaryTriggerRatio) ||
       this.summaryTriggerRatio <= 0 ||
@@ -49,8 +46,10 @@ export class ConversationContextService {
     userMessage: AgentMessage,
     tools: AgentToolDefinition[],
     signal?: AbortSignal,
+    profile: AgentModelProfile = this.models.resolve(),
   ): Promise<PreparedAgentContext> {
     throwIfAborted(signal);
+    const tokenBudget = profile.inputTokenBudget;
     let state = this.memory.get(sessionKey);
     let summarized = false;
     let truncated = false;
@@ -62,16 +61,21 @@ export class ConversationContextService {
         state.messages,
         userMessage,
         tools,
+        tokenBudget,
       );
       const shouldSummarize =
         selected.dropped.length > 0 ||
         (!summarized &&
           selected.estimatedPromptTokens >
-            this.tokenBudget * this.summaryTriggerRatio &&
+            tokenBudget * this.summaryTriggerRatio &&
           state.messages.length > 2);
 
       if (!shouldSummarize) {
-        const fitted = this.fitRuntimeMessages(selected.messages, tools);
+        const fitted = this.fitRuntimeMessages(
+          selected.messages,
+          tools,
+          profile,
+        );
         return {
           ...fitted,
           summarized,
@@ -92,6 +96,7 @@ export class ConversationContextService {
           state.summary,
           dropped,
           signal,
+          profile,
         );
         throwIfAborted(signal);
         state = {
@@ -120,9 +125,10 @@ export class ConversationContextService {
       state.messages,
       userMessage,
       tools,
+      tokenBudget,
     );
     return {
-      ...this.fitRuntimeMessages(selected.messages, tools),
+      ...this.fitRuntimeMessages(selected.messages, tools, profile),
       summarized,
       truncated: true,
     };
@@ -131,9 +137,11 @@ export class ConversationContextService {
   fitRuntimeMessages(
     messages: AgentMessage[],
     tools: AgentToolDefinition[],
+    profile: AgentModelProfile = this.models.resolve(),
   ): PreparedAgentContext {
+    const tokenBudget = profile.inputTokenBudget;
     const estimated = estimateMessagesTokens(messages, tools);
-    if (estimated <= this.tokenBudget) {
+    if (estimated <= tokenBudget) {
       return {
         messages,
         estimatedPromptTokens: estimated,
@@ -153,7 +161,7 @@ export class ConversationContextService {
     let historyStart = 0;
     while (next[historyStart]?.role === 'system') historyStart += 1;
     while (
-      estimateMessagesTokens(next, tools) > this.tokenBudget &&
+      estimateMessagesTokens(next, tools) > tokenBudget &&
       historyStart < currentUserIndex
     ) {
       // Drop a complete old turn, including any tool calls and responses, and
@@ -174,9 +182,9 @@ export class ConversationContextService {
           ? message
           : { ...message, content: '' },
       );
-    if (estimateMessagesTokens(minimal, tools) > this.tokenBudget) {
+    if (estimateMessagesTokens(minimal, tools) > tokenBudget) {
       throw new Error(
-        'agent.contextTokenBudget cannot fit system instructions and tool metadata',
+        'Model input budget cannot fit system instructions and tool metadata',
       );
     }
 
@@ -207,7 +215,7 @@ export class ConversationContextService {
         reservation,
         reservedToolIndexes,
         tools,
-        fixedTokens + Math.floor((this.tokenBudget - fixedTokens) / 2),
+        fixedTokens + Math.floor((tokenBudget - fixedTokens) / 2),
       );
       for (let index = 0; index < toolContents.length; index += 1) {
         toolContents[index].message.content =
@@ -220,6 +228,7 @@ export class ConversationContextService {
         index > currentUserIndex && message.role === 'assistant' ? [index] : [],
       ),
       tools,
+      tokenBudget,
     );
     this.fitContentGroup(
       next,
@@ -228,20 +237,21 @@ export class ConversationContextService {
         (_, index) => index + 1,
       ),
       tools,
+      tokenBudget,
     );
 
     // The optional rolling summary may be omitted entirely when even its
     // empty message structure would crowd out the current question.
     while (
-      estimateMessagesTokens(next, tools) > this.tokenBudget &&
+      estimateMessagesTokens(next, tools) > tokenBudget &&
       historyStart > 1
     ) {
       next.splice(1, 1);
       historyStart -= 1;
       currentUserIndex -= 1;
     }
-    if (estimateMessagesTokens(next, tools) > this.tokenBudget) {
-      this.fitContentGroup(next, [currentUserIndex], tools);
+    if (estimateMessagesTokens(next, tools) > tokenBudget) {
+      this.fitContentGroup(next, [currentUserIndex], tools, tokenBudget);
     }
     // Once the other content fits around the reservation, refill from the
     // original results so budget released by summary/user trimming is used.
@@ -252,10 +262,11 @@ export class ConversationContextService {
         index > currentUserIndex && message.role === 'tool' ? [index] : [],
       ),
       tools,
+      tokenBudget,
     );
     const fittedEstimate = estimateMessagesTokens(next, tools);
-    if (fittedEstimate > this.tokenBudget) {
-      throw new Error('Agent context cannot fit agent.contextTokenBudget');
+    if (fittedEstimate > tokenBudget) {
+      throw new Error('Agent context cannot fit the model input budget');
     }
 
     return {
@@ -272,6 +283,7 @@ export class ConversationContextService {
     history: AgentMessage[],
     userMessage: AgentMessage,
     tools: AgentToolDefinition[],
+    tokenBudget: number,
   ): {
     messages: AgentMessage[];
     retained: AgentMessage[];
@@ -286,7 +298,7 @@ export class ConversationContextService {
         ...retained,
         userMessage,
       ];
-      if (estimateMessagesTokens(candidate, tools) > this.tokenBudget) {
+      if (estimateMessagesTokens(candidate, tools) > tokenBudget) {
         break;
       }
       retained.unshift(history[index]);
@@ -310,7 +322,7 @@ export class ConversationContextService {
     messages: AgentMessage[],
     indexes: number[],
     tools: AgentToolDefinition[],
-    tokenBudget = this.tokenBudget,
+    tokenBudget: number,
   ): void {
     if (estimateMessagesTokens(messages, tools) <= tokenBudget) return;
     const contents = indexes

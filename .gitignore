@@ -49,6 +49,8 @@ lerna-debug.log*
 .tmp
 
 # Runtime data
+/data/history/
+/qq-bot-data/
 pids
 *.pid
 *.seed

@@ -18,6 +18,7 @@
 | TTS       | `src/modules/tts/`     | [`features/tts/`](./features/tts/)         |
 | Webhook   | `src/modules/webhook/` | [`features/webhook/`](./features/webhook/) |
 | Agent     | `src/modules/agent/`   | [`features/agent/`](./features/agent/)     |
+| 历史档案 | `src/modules/history/` | [`features/agent/memory.md`](./features/agent/memory.md) |
 
 每个 feature 目录可以继续按主题拆分，例如 `commands.md`、`flow.md`、`configuration.md` 和 `api.md`。不要把不同 feature 的业务规则混在同一个文档中。
 

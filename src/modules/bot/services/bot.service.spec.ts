@@ -47,10 +47,6 @@ describe('BotService', () => {
                     : { id: 'reply-1', timestamp: '2026-01-01T00:00:00Z' },
               });
             },
-            get: (url: string, options: unknown) => {
-              calls.push({ url, body: undefined, options });
-              return of({ data: { content: 'quoted message' } });
-            },
           },
         },
       ],
@@ -153,21 +149,6 @@ describe('BotService', () => {
         headers: { Authorization: 'QQBot test-access-token' },
       });
     }
-  });
-
-  it('reads quoted group message content through the group message endpoint', async () => {
-    await expect(
-      service.getGroupMessageContent('group with spaces', 'message/1'),
-    ).resolves.toBe('quoted message');
-
-    expect(calls.map((call) => call.url)).toEqual([
-      'https://bots.qq.com/app/getAppAccessToken',
-      'https://api.sgroup.qq.com/v2/groups/group%20with%20spaces/messages/message%2F1',
-    ]);
-    expect(calls[1].options).toEqual({
-      timeout: 15_000,
-      headers: { Authorization: 'QQBot test-access-token' },
-    });
   });
 
   it('lets QQ download the MiniMax audio URL and sends voice using returned file info', async () => {

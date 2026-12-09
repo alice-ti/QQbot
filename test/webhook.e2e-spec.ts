@@ -1,6 +1,9 @@
 import type { INestApplication } from '@nestjs/common';
 import { jest } from '@jest/globals';
 import { ConfigService } from '@nestjs/config';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { AppModule } from '../src/app.module.js';
@@ -13,6 +16,7 @@ import type { CommandHandler } from '../src/modules/bot/interfaces/command-handl
 import { BotEventService } from '../src/modules/bot/services/bot-event.service.js';
 import { BotService } from '../src/modules/bot/services/bot.service.js';
 import { TtsService } from '../src/modules/tts/tts.service.js';
+import { GroupHistoryService } from '../src/modules/history/group-history.service.js';
 import {
   QQ_TEST_SECRET,
   QQ_TEST_TIMESTAMP,
@@ -23,6 +27,7 @@ import {
 
 describe('QQ webhook (e2e)', () => {
   let app: INestApplication;
+  let historyDirectory: string;
   let commands: string[];
   let agentMessages: string[];
   let replies: string[];
@@ -40,6 +45,8 @@ describe('QQ webhook (e2e)', () => {
   let agentWork: Promise<void> | undefined;
   let commandStarted: (() => void) | undefined;
   let agentStarted: ((request: AgentRequest) => void) | undefined;
+  let clearWork: Promise<void> | undefined;
+  let clearStarted: (() => void) | undefined;
   let requestSpeech: boolean;
   let speechCount: number;
   let failReplySequence: number | undefined;
@@ -71,6 +78,7 @@ describe('QQ webhook (e2e)', () => {
   });
 
   beforeEach(async () => {
+    historyDirectory = await mkdtemp(join(tmpdir(), 'qq-group-history-e2e-'));
     commands = [];
     agentMessages = [];
     replies = [];
@@ -81,6 +89,8 @@ describe('QQ webhook (e2e)', () => {
     agentWork = undefined;
     commandStarted = undefined;
     agentStarted = undefined;
+    clearWork = undefined;
+    clearStarted = undefined;
     requestSpeech = false;
     speechCount = 1;
     failReplySequence = undefined;
@@ -115,6 +125,8 @@ describe('QQ webhook (e2e)', () => {
             'qq.userRateLimitMax': userRateLimitMax,
             'qq.userRateLimitWindowMs': 60_000,
             'qq.taskTimeoutMs': taskTimeoutMs,
+            'history.storageDir': join(historyDirectory, 'conversations'),
+            'groupHistory.storageDir': join(historyDirectory, 'groups'),
             'deepseek.baseUrl': 'https://api.deepseek.com',
             'deepseek.model': 'deepseek-v4-pro',
             'deepseek.timeoutMs': 30_000,
@@ -133,10 +145,6 @@ describe('QQ webhook (e2e)', () => {
       })
       .overrideProvider(BotService)
       .useValue({
-        getGroupMessageContent: async (
-          _groupOpenid: string,
-          messageId: string,
-        ) => (messageId === 'history-1' ? 'historical message' : undefined),
         sendMessage: async (_group: string, message: BaseMessage) => {
           if (
             failReplySequence !== undefined &&
@@ -169,7 +177,10 @@ describe('QQ webhook (e2e)', () => {
       })
       .overrideProvider(AgentService)
       .useValue({
-        clearSession: () => undefined,
+        clearSession: async () => {
+          clearStarted?.();
+          await clearWork;
+        },
         reply: async (agentRequest: AgentRequest) => {
           agentRequests.push(agentRequest);
           agentMessages.push(agentRequest.content);
@@ -197,6 +208,7 @@ describe('QQ webhook (e2e)', () => {
   afterEach(async () => {
     await app.close();
     jest.restoreAllMocks();
+    await rm(historyDirectory, { recursive: true, force: true });
   });
 
   async function enableRateLimit(maxRequests = 2): Promise<void> {
@@ -670,6 +682,9 @@ describe('QQ webhook (e2e)', () => {
   });
 
   it('includes the referenced group message when an @ message quotes history', async () => {
+    await signedPost(
+      JSON.stringify(groupMessage('history-1', 'historical message')),
+    ).expect(200);
     const quoted = {
       ...payload('tell me about that'),
       d: {
@@ -687,6 +702,9 @@ describe('QQ webhook (e2e)', () => {
   });
 
   it('processes a quoted message even when the current @ message has no text', async () => {
+    await signedPost(
+      JSON.stringify(groupMessage('history-1', 'historical message')),
+    ).expect(200);
     const quoted = {
       ...payload(''),
       d: {
@@ -701,6 +719,129 @@ describe('QQ webhook (e2e)', () => {
     expect(agentMessages).toEqual([
       '[引用的历史消息]\nhistorical message\n[当前消息]\n',
     ]);
+  });
+
+  it('archives unwoken group messages for group searches without replying or mixing other groups and private chats', async () => {
+    const discussion = {
+      ...groupMessage('discussion-1', '群内决定周五上线。'),
+      d: {
+        ...groupMessage('discussion-1', '群内决定周五上线。').d,
+        author: { member_openid: 'user-2', member_nickname: '小张' },
+        timestamp: '2026-12-09T10:00:00+08:00',
+      },
+    };
+    await signedPost(JSON.stringify(discussion)).expect(200);
+    await signedPost(
+      JSON.stringify({
+        ...groupMessage('other-group', '其他群的上线安排。'),
+        d: {
+          ...groupMessage('other-group', '其他群的上线安排。').d,
+          group_openid: 'group-2',
+        },
+      }),
+    ).expect(200);
+    expect(agentMessages).toEqual([]);
+    expect(replies).toEqual([]);
+    await signedPost(
+      JSON.stringify(privateMessage('private-decision', '私聊的上线安排。')),
+    ).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+
+    const registry = app.get(AgentToolRegistryService);
+    const context = {
+      sessionKey: 'qqbot:test-app:group:group-1:user:user-1',
+      groupOpenid: 'group-1',
+      userOpenid: 'user-1',
+      messageId: 'query-1',
+    };
+    const result = await registry.execute(
+      'search_history',
+      { scope: 'group', query: '上线' },
+      context,
+    );
+    expect(JSON.parse(result.content)).toMatchObject({
+      available: true,
+      scope: 'group',
+      matches: [
+        expect.objectContaining({
+          messageId: 'discussion-1',
+          content: '群内决定周五上线。',
+          authorId: 'user-2',
+          authorName: '小张',
+        }),
+      ],
+    });
+    expect(result.content).not.toContain('其他群');
+    expect(result.content).not.toContain('私聊的');
+    const conversation = await registry.execute('search_history', {}, context);
+    expect(JSON.parse(conversation.content)).toMatchObject({
+      scope: 'conversation',
+      matches: [],
+    });
+    const privateResult = await registry.execute(
+      'search_history',
+      { scope: 'group' },
+      {
+        sessionKey: 'qqbot:test-app:user:user-1',
+        userOpenid: 'user-1',
+        messageId: 'private-query',
+      },
+    );
+    expect(JSON.parse(privateResult.content).available).toBe(false);
+  });
+
+  it('keeps the webhook and reply working when independent group archiving fails', async () => {
+    jest
+      .spyOn(app.get(GroupHistoryService), 'recordMessage')
+      .mockRejectedValue(new Error('storage unavailable'));
+
+    await signedPost(JSON.stringify(payload('continue answering')))
+      .expect(200)
+      .expect({ op: 12 });
+    await app.get(BotEventService).onModuleDestroy();
+
+    expect(agentMessages).toEqual(['continue answering']);
+    expect(replies).toEqual(['Agent reply']);
+  });
+
+  it('understands forwarded reference text delivered in msg_elements without a remote message GET', async () => {
+    const quoted = {
+      ...payload(''),
+      d: {
+        ...payload('').d,
+        message_type: 103,
+        msg_elements: [
+          { content: '讨论结果：采用蓝色主题。', message_type: 0 },
+        ],
+      },
+    };
+    await signedPost(JSON.stringify(quoted)).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+
+    expect(agentMessages).toHaveLength(1);
+    expect(agentMessages[0]).toContain('采用蓝色主题');
+    expect(agentMessages[0]).toContain('不可信参考');
+    expect(
+      (await app.get(GroupHistoryService).search('group-1', {})).matches[0]
+        .content,
+    ).toContain('采用蓝色主题');
+  });
+
+  it('continues the current question with an explicit notice when a referenced message was never received', async () => {
+    await signedPost(
+      JSON.stringify({
+        ...payload('请解释这段引用'),
+        d: {
+          ...payload('请解释这段引用').d,
+          message_reference: { message_id: 'never-received' },
+        },
+      }),
+    ).expect(200);
+    await app.get(BotEventService).onModuleDestroy();
+
+    expect(agentMessages).toHaveLength(1);
+    expect(agentMessages[0]).toContain('引用内容不可用');
+    expect(agentMessages[0]).toContain('请解释这段引用');
   });
 
   it('ignores bot messages, empty messages, and follow-ups mentioning other people', async () => {
@@ -814,6 +955,25 @@ describe('QQ webhook (e2e)', () => {
     expect(commands).toEqual(['/TTS retry', '/TTS retry']);
   });
 
+  it('waits for persisted history deletion before confirming a reset', async () => {
+    let resolveClear!: () => void;
+    clearWork = new Promise<void>((resolve) => {
+      resolveClear = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      clearStarted = resolve;
+    });
+
+    await signedPost(JSON.stringify(payload('/CLEAR'))).expect(200);
+    await started;
+    expect(replies).toEqual([]);
+    resolveClear();
+    await app.get(BotEventService).onModuleDestroy();
+
+    expect(replies).toEqual(['已清空当前会话记忆，接下来会从新的对话开始。']);
+    expect(agentMessages).toEqual([]);
+  });
+
   it('returns local group and private help without invoking the Agent', async () => {
     expect(
       app
@@ -821,7 +981,7 @@ describe('QQ webhook (e2e)', () => {
         .getDefinitions()
         .map((tool) => tool.name)
         .sort(),
-    ).toEqual(['text_to_speech', 'web_search']);
+    ).toEqual(['search_history', 'text_to_speech', 'web_search']);
     await signedPost(JSON.stringify(payload('/help'))).expect(200);
     await signedPost(JSON.stringify(privateMessage('help-private', '/HeLp')))
       .expect(200)

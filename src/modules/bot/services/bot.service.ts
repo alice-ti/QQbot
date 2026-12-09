@@ -22,12 +22,6 @@ interface QqMessageResponse {
   timestamp: string;
 }
 
-interface QqGroupMessageResponse {
-  id?: string;
-  content?: string;
-  markdown?: { content?: string };
-}
-
 @Injectable()
 export class BotService implements OnModuleInit {
   private readonly logger = new Logger(BotService.name);
@@ -97,44 +91,6 @@ export class BotService implements OnModuleInit {
     signal?: AbortSignal,
   ): Promise<QqMessageResponse> {
     return this.postMessage('users', userOpenid, content, signal);
-  }
-
-  async getGroupMessageContent(
-    groupOpenid: string,
-    messageId: string,
-    signal?: AbortSignal,
-  ): Promise<string | undefined> {
-    try {
-      throwIfAborted(signal);
-      if (!this.accessToken || Date.now() >= this.tokenExpireTime) {
-        await runWithAbort(() => this.getAccessToken(), signal);
-      }
-      throwIfAborted(signal);
-      const response = await firstValueFrom(
-        this.httpService.get<QqGroupMessageResponse>(
-          `https://api.sgroup.qq.com/v2/groups/${encodeURIComponent(groupOpenid)}/messages/${encodeURIComponent(messageId)}`,
-          {
-            ...(signal ? { signal } : {}),
-            timeout: this.configService.get<number>('qq.apiTimeoutMs'),
-            headers: {
-              Authorization: `QQBot ${this.accessToken}`,
-            },
-          },
-        ),
-      );
-      const content =
-        response.data?.content ?? response.data?.markdown?.content;
-      return typeof content === 'string' && content.trim()
-        ? content.trim()
-        : undefined;
-    } catch (error) {
-      throwIfAborted(signal);
-      this.logger.warn(
-        `Failed to read quoted QQ group message: ${messageId}`,
-        error instanceof Error ? error.message : undefined,
-      );
-      return undefined;
-    }
   }
 
   private async postMessage(

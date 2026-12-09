@@ -26,7 +26,9 @@ export interface AgentUsage {
 }
 
 export interface AgentCompletionOptions {
+  model?: string;
   maxTokens?: number;
+  toolChoice?: 'auto' | 'none';
   signal?: AbortSignal;
 }
 

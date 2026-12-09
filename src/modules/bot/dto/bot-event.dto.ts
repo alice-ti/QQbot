@@ -26,6 +26,14 @@ export class GroupMessageAuthorDto {
   @IsOptional()
   @IsString()
   user_openid?: string;
+
+  @IsOptional()
+  @IsString()
+  username?: string;
+
+  @IsOptional()
+  @IsString()
+  member_nickname?: string;
 }
 
 export class GroupMentionDto {
@@ -89,6 +97,16 @@ export class GroupMessageDto {
 
   @IsString()
   content: string;
+
+  @IsOptional()
+  @IsString()
+  timestamp?: string;
+
+  // Nested message elements are normalized with explicit depth/count limits.
+  // Recursive DTO transformation would traverse untrusted nesting beforehand.
+  @IsOptional()
+  @IsArray()
+  msg_elements?: unknown[];
 
   @IsOptional()
   @IsObject()
