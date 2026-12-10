@@ -14,7 +14,9 @@
 
 协议实现参考腾讯官方 SDK 的 [streaming.ts](https://unpkg.com/@tencent-connect/qqbot-nodejs@1.1.0/src/streaming.ts) 并以 [官方接口规则](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_users_user_openid_stream_messages.post.html) 为准：调用 `/v2/users/{openid}/stream_messages`，`input_mode` 为 `replace`，正文放在 `content_raw`，生成和完成使用各自的 `input_state`。`replace` 仍要求保留已下发前缀，不能改写已显示的内容；切换工具轮次时在已发布正文后追加新一轮内容，最终答复确需更正时追加明确更正与完整正文。被动回复使用 `msg_id`，不同时传入互斥的 `event_id`。连接地址通过 `qq.apiBaseUrl` 配置，复用已有 QQ 访问令牌；不引入 SDK 运行时依赖。
 
-群聊使用普通文本分片增量发送，首片达到可读长度后尽早发送，后续按消息块批量发送。`qq.streamingFirstChunkCharacters` 控制首片门槛，`qq.messageChunkSize` 控制普通分片大小；默认值以 [配置源码](../../../src/config/configuration.ts) 为准。群消息与语音共用 QQ 的被动回复额度和 `msg_seq`，剩余正文使用现有 `/MORE` 续发机制。
+群聊使用 Markdown 消息分片增量发送，首片达到可读长度且有完整格式边界时尽早发送，后续按消息块批量发送。未闭合的强调、链接和行内代码先等待后续正文，避免把半个标记发到 QQ。长围栏代码块拆分时为每片补上闭合与重新开启的围栏；这些显示标记不计入原文消费位置，不会造成正文跳过或重复。QQ 客户端具体支持的 Markdown 子集以平台为准，不保证代码高亮或完整 GFM 渲染。
+
+`qq.streamingFirstChunkCharacters` 是首片可读长度的软门槛，`qq.messageChunkSize` 是包含补充格式标记的单片预算；默认值以 [配置源码](../../../src/config/configuration.ts) 为准。单个无法放入预算的行内结构只对该部分使用纯文本回退，结束时仍会发送未闭合的模型原文。最终剩余正文和 `/MORE` 续发保留各片的格式；续发提示继续使用普通文本。群消息与语音仍共用 QQ 的被动回复额度和 `msg_seq`。
 
 用户限频限制收到的请求数量，与正文长度、模型生成额度和流帧更新次数分别管理。流式输出不限制模型最终生成正文的长度，也不会缩短模型在生成首个公开 token 前的思考时间。
 

@@ -17,9 +17,10 @@ describe('BotStreamingReplyService fragments', () => {
     const sink = service.create(message(), 'session')!;
     for (let i = 0; i < 31; i += 1) await sink.onContentDelta('甲');
     expect(delivered).toEqual([]);
-    await sink.onContentDelta('甲');
-    expect(delivered.map((entry) => entry.content)).toEqual(['甲'.repeat(32)]);
-    const full = '甲'.repeat(250);
+    await sink.onContentDelta('。');
+    const prefix = `${'甲'.repeat(31)}。`;
+    expect(delivered.map((entry) => entry.content)).toEqual([prefix]);
+    const full = prefix + '甲'.repeat(218);
     await sink.onContentDelta(full.slice(32));
     await sink.finish(full);
     await sink.finish(full);
@@ -72,7 +73,7 @@ describe('BotStreamingReplyService fragments', () => {
   it('retains the failed fragment and subsequent content without retrying this message or replaying the agent', async () => {
     const { service, send, delivered, delivery } = createStreamingReply();
     const sink = service.create(message(), 'session')!;
-    const full = '证'.repeat(160);
+    const full = `${'证'.repeat(31)}。${'证'.repeat(128)}`;
     await sink.onContentDelta(full.slice(0, 32));
     send.mockRejectedValueOnce(new Error('uncertain send'));
     await sink.onContentDelta(full.slice(32));
@@ -88,7 +89,7 @@ describe('BotStreamingReplyService fragments', () => {
   it('keeps full final content explicitly when it differs from an already published prefix', async () => {
     const { service, delivered } = createStreamingReply();
     const sink = service.create(message(), 'session')!;
-    await sink.onContentDelta('旧'.repeat(32));
+    await sink.onContentDelta(`${'旧'.repeat(31)}。`);
     const final = '新'.repeat(80);
     await sink.finish(final);
 
@@ -104,13 +105,14 @@ describe('BotStreamingReplyService fragments', () => {
     const { service, delivered } = createStreamingReply();
     const sink = service.create(message(), 'session')!;
     await sink.reset();
-    await sink.onContentDelta('前'.repeat(32));
+    const prelude = `${'前'.repeat(31)}。`;
+    await sink.onContentDelta(prelude);
     await sink.reset();
     await sink.onContentDelta('后'.repeat(64));
     await sink.finish('后'.repeat(64));
 
     expect(delivered).toEqual([
-      { content: '前'.repeat(32), sequence: 1 },
+      { content: prelude, sequence: 1 },
       { content: '后'.repeat(64), sequence: 2 },
     ]);
   });
@@ -131,7 +133,7 @@ describe('BotStreamingReplyService fragments', () => {
     });
     const controller = new AbortController();
     const old = service.create(message(), 'session', controller.signal)!;
-    const sending = old.onContentDelta('旧'.repeat(32));
+    const sending = old.onContentDelta(`${'旧'.repeat(31)}。`);
     const reason = new DOMException('Stopped', 'AbortError');
     const rejection = expect(sending).rejects.toBe(reason);
     await start;

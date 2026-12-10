@@ -116,6 +116,9 @@ describe('QQ incremental replies (e2e)', () => {
     }
     await drain();
     expect(fixture.replies.join('')).toBe(full);
+    expect(fixture.groupReplyBodies.every((body) => body.msg_type === 2)).toBe(
+      true,
+    );
     const sequences = [...fixture.textSequences, ...fixture.voiceSequences];
     expect(new Set(sequences).size).toBe(sequences.length);
     expect(Math.max(...sequences)).toBeLessThanOrEqual(5);

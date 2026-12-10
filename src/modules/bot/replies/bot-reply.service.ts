@@ -9,6 +9,7 @@ import {
   DEFAULT_QQ_MESSAGE_CHUNK_SIZE,
   splitMessageContent,
 } from './message-splitter.js';
+import { splitMarkdownReply } from './markdown-message-splitter.js';
 
 // Use QQ's ordinary passive-reply quotas, regardless of group admin privileges.
 export const GROUP_REPLY_LIMIT = 5;
@@ -49,10 +50,21 @@ export class BotReplyService {
     sequence: number,
     signal?: AbortSignal,
   ): Promise<void> {
+    await this.sendReplyChunk(message, content, sequence, true, signal);
+  }
+
+  async sendReplyChunk(
+    message: BotMessage,
+    content: string,
+    sequence: number,
+    plainText: boolean,
+    signal?: AbortSignal,
+  ): Promise<void> {
     throwIfAborted(signal);
     const body = {
-      content,
-      msg_type: MsgType.Text,
+      ...(plainText
+        ? { content, msg_type: MsgType.Text }
+        : { msg_type: MsgType.Markdown, markdown: { content } }),
       msg_id: message.id,
       msg_seq: sequence,
     };
@@ -68,6 +80,13 @@ export class BotReplyService {
     // Long replies use literal text so split Markdown syntax cannot invalidate
     // a chunk. Short replies keep the existing Markdown rendering.
     this.replyDelivery.queue(conversationKey, chunks, chunks.length > 1);
+  }
+
+  queueMarkdownReply(conversationKey: string, reply: string): void {
+    this.replyDelivery.queueChunks(
+      conversationKey,
+      splitMarkdownReply(reply, this.messageChunkSize),
+    );
   }
 
   async sendQueuedReply(
@@ -86,22 +105,13 @@ export class BotReplyService {
         limit - initialSequence,
         async (content, plainText) => {
           throwIfAborted(signal);
-          const body = {
-            ...(plainText
-              ? { msg_type: MsgType.Text, content }
-              : { msg_type: MsgType.Markdown, markdown: { content } }),
-            msg_id: message.id,
-            msg_seq: ++sequence,
-          };
-          if (message.scope === 'group') {
-            await this.botService.sendMessage(message.peerId, body, signal);
-          } else {
-            await this.botService.sendPrivateMessage(
-              message.peerId,
-              body,
-              signal,
-            );
-          }
+          await this.sendReplyChunk(
+            message,
+            content,
+            ++sequence,
+            plainText,
+            signal,
+          );
         },
         canContinue,
       );

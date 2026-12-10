@@ -50,7 +50,7 @@ export function createStreamingReply(
     delivery,
     config,
   );
-  const send = jest.spyOn(replies, 'sendTextReply');
+  const send = jest.spyOn(replies, 'sendReplyChunk');
   const service = new BotStreamingReplyService(
     replies,
     delivery,

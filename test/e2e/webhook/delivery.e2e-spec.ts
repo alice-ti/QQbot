@@ -43,7 +43,7 @@ describe('QQ webhook (e2e)', () => {
       'end',
     ]);
     expect(fixture.textSequences).toEqual([1, 2, 3]);
-    expect(fixture.groupReplyBodies.every((body) => body.msg_type === 0)).toBe(
+    expect(fixture.groupReplyBodies.every((body) => body.msg_type === 2)).toBe(
       true,
     );
   });

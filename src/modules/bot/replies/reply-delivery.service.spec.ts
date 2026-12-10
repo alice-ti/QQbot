@@ -74,6 +74,30 @@ describe('ReplyDeliveryService', () => {
     expect(service.has('group-member')).toBe(false);
   });
 
+  it('preserves each chunk format when a later delivery retries after failure', async () => {
+    const service = createService();
+    const sent: Array<[string, boolean]> = [];
+    service.queueChunks('member', [
+      { content: '**已完成**', plainText: false },
+      { content: '超长原子片段的原文', plainText: true },
+      { content: '[来源](https://example.com)', plainText: false },
+    ]);
+    await expect(
+      service.deliver('member', 3, async (content, plainText) => {
+        if (plainText) throw new Error('delivery failed');
+        sent.push([content, plainText]);
+      }),
+    ).rejects.toThrow('delivery failed');
+    await service.deliver('member', 3, async (content, plainText) => {
+      sent.push([content, plainText]);
+    });
+    expect(sent).toEqual([
+      ['**已完成**', false],
+      ['超长原子片段的原文', true],
+      ['[来源](https://example.com)', false],
+    ]);
+  });
+
   it('does not consume pending content when the continuation hint fails', async () => {
     const service = createService();
     service.queue('group-member', ['one', 'two', 'three'], true);

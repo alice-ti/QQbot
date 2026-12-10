@@ -7,6 +7,11 @@ import { GROUP_REPLY_LIMIT, PRIVATE_REPLY_LIMIT } from './bot-reply.service.js';
 import type { BotReplyService } from './bot-reply.service.js';
 import type { ReplyDeliveryService } from './reply-delivery.service.js';
 import { splitMessageContent } from './message-splitter.js';
+import {
+  splitMarkdownReply,
+  takeMarkdownStreamChunk,
+} from './markdown-message-splitter.js';
+import type { MarkdownReplyChunk } from './markdown-message-splitter.js';
 import type {
   BotStreamingReplySequence,
   BotStreamingReplySink,
@@ -98,7 +103,11 @@ export class BotStreamingReplySession implements BotStreamingReplySink {
         if (!this.text && !this.native && this.fragments === 0) {
           // JSON/non-streaming providers retain the existing short Markdown
           // rendering and do not reserve a native stream sequence at all.
-          this.deps.replies.queueReply(this.key, finalText);
+          if (this.message.scope === 'group') {
+            this.deps.replies.queueMarkdownReply(this.key, finalText);
+          } else {
+            this.deps.replies.queueReply(this.key, finalText);
+          }
           await this.deps.replies.sendQueuedReply(
             this.message,
             this.key,
@@ -198,12 +207,14 @@ export class BotStreamingReplySession implements BotStreamingReplySink {
       const threshold =
         this.fragments === 0 ? this.deps.firstChunkSize : this.deps.chunkSize;
       if (Array.from(remaining).length < threshold || !remaining.trim()) return;
-      const chunk = splitMessageContent(remaining, threshold)[0];
+      const chunk = this.nextFragment(threshold);
+      if (!chunk || chunk.sourceLength < 1) return;
       try {
-        await this.send(chunk);
+        await this.send(chunk.content, chunk.plainText);
         if (!this.active()) return;
         this.fragments += 1;
-        if (round === this.round) this.sentPrefix += chunk;
+        if (round === this.round)
+          this.sentPrefix += remaining.slice(0, chunk.sourceLength);
       } catch {
         throwIfAborted(this.signal);
         this.failed = true;
@@ -212,6 +223,27 @@ export class BotStreamingReplySession implements BotStreamingReplySink {
         );
       }
     }
+  }
+
+  private nextFragment(threshold: number): MarkdownReplyChunk | undefined {
+    const offset = this.sentPrefix.length;
+    const remaining = this.text.slice(offset);
+    if (this.message.scope !== 'group') {
+      const content = splitMessageContent(remaining, threshold)[0];
+      return { content, sourceLength: content.length, plainText: true };
+    }
+    const chunk = takeMarkdownStreamChunk(
+      this.text,
+      this.deps.chunkSize,
+      offset,
+    );
+    if (
+      chunk &&
+      Array.from(remaining.slice(0, chunk.sourceLength)).length < threshold &&
+      Array.from(remaining).length < this.deps.chunkSize
+    )
+      return undefined;
+    return chunk;
   }
 
   private async finishFragments(fullText: string): Promise<void> {
@@ -223,10 +255,22 @@ export class BotStreamingReplySession implements BotStreamingReplySink {
       this.logger.warn('QQ streamed prefix differs from the final answer');
       remaining = `最终答复已更新，以下为完整内容：\n${fullText}`;
     }
-    const chunks = splitMessageContent(remaining, this.deps.chunkSize);
+    const chunks =
+      this.message.scope === 'group'
+        ? splitMarkdownReply(
+            fullText.startsWith(this.sentPrefix) ? fullText : remaining,
+            this.deps.chunkSize,
+            fullText.startsWith(this.sentPrefix) ? this.sentPrefix.length : 0,
+          )
+        : splitMessageContent(remaining, this.deps.chunkSize).map(
+            (content) => ({
+              content,
+              plainText: true,
+            }),
+          );
     throwIfAborted(this.signal);
     if (!this.deps.isCurrent()) return;
-    this.deps.delivery.queue(this.key, chunks, true);
+    this.deps.delivery.queueChunks(this.key, chunks);
     if (this.failed) {
       if (!this.canContinue) this.deps.delivery.clear(this.key);
       return;
@@ -236,7 +280,7 @@ export class BotStreamingReplySession implements BotStreamingReplySink {
       await this.deps.delivery.deliver(
         this.key,
         budget,
-        (content) => this.send(content),
+        (content, plainText) => this.send(content, plainText),
         this.canContinue,
       );
     } catch {
@@ -250,13 +294,14 @@ export class BotStreamingReplySession implements BotStreamingReplySink {
     }
   }
 
-  private async send(content: string): Promise<void> {
+  private async send(content: string, plainText: boolean): Promise<void> {
     throwIfAborted(this.signal);
     if (!this.active()) return;
-    await this.deps.replies.sendTextReply(
+    await this.deps.replies.sendReplyChunk(
       this.message,
       content,
       this.reserve(),
+      plainText,
       this.signal,
     );
     throwIfAborted(this.signal);

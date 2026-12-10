@@ -1,9 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-interface ReplyContinuation {
-  chunks: string[];
+export interface ReplyChunk {
+  content: string;
   plainText: boolean;
+}
+
+interface ReplyContinuation {
+  chunks: ReplyChunk[];
   expiresAt: number;
 }
 
@@ -32,12 +36,18 @@ export class ReplyDeliveryService {
   }
 
   queue(key: string, chunks: string[], plainText: boolean): void {
+    this.queueChunks(
+      key,
+      chunks.map((content) => ({ content, plainText })),
+    );
+  }
+
+  queueChunks(key: string, chunks: ReplyChunk[]): void {
     this.removeExpired();
     this.clear(key);
     if (chunks.length === 0) return;
     this.continuations.set(key, {
-      chunks: [...chunks],
-      plainText,
+      chunks: chunks.map((chunk) => ({ ...chunk })),
       expiresAt: Date.now() + this.ttlMs,
     });
     while (this.continuations.size > this.maxContinuations) {
@@ -73,7 +83,7 @@ export class ReplyDeliveryService {
     for (let index = 0; index < contentBudget; index += 1) {
       const chunk = continuation.chunks[0];
       if (chunk === undefined) break;
-      await send(chunk, continuation.plainText);
+      await send(chunk.content, chunk.plainText);
       continuation.chunks.shift();
       continuation.expiresAt = Date.now() + this.ttlMs;
     }
